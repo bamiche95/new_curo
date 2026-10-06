@@ -2,15 +2,16 @@
 
 import Link from 'next/link';
 import { useState, useTransition } from 'react';
+import { RotateCcw, Trash2 } from 'lucide-react';
 
 import { purgeCustomersAction, restoreCustomersAction } from '@/lib/customer-actions';
 import type { ArchivedCustomerRow } from '@/lib/data/types';
 import { formatDateTime, formatNumber } from '@/lib/format';
 
 const buttonClasses =
-  'rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'crm-secondary-button inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40';
 const dangerClasses =
-  'rounded-lg border border-red-300 px-2.5 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950';
+  'crm-danger-button inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40';
 const cellClasses = 'px-4 py-3 text-zinc-600 dark:text-zinc-400';
 const headClasses = 'px-4 py-2 font-medium';
 const headRightClasses = 'px-4 py-2 text-right font-medium';
@@ -105,9 +106,11 @@ export function ArchivedCustomers({ rows }: { rows: ArchivedCustomerRow[] }) {
       <td className={cellClasses}>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={buttonClasses} disabled={pending} onClick={() => run([entry.id], 'restore')}>
+            <RotateCcw aria-hidden="true" size={13} />
             Restore
           </button>
           <button type="button" className={dangerClasses} disabled={pending} onClick={() => run([entry.id], 'purge')}>
+            <Trash2 aria-hidden="true" size={13} />
             Delete permanently
           </button>
         </div>
@@ -141,6 +144,7 @@ export function ArchivedCustomers({ rows }: { rows: ArchivedCustomerRow[] }) {
             disabled={selectedIds.length === 0 || pending}
             onClick={() => run(selectedIds, 'restore')}
           >
+            <RotateCcw aria-hidden="true" size={14} />
             Restore
           </button>
           <button
@@ -149,6 +153,7 @@ export function ArchivedCustomers({ rows }: { rows: ArchivedCustomerRow[] }) {
             disabled={selectedIds.length === 0 || pending}
             onClick={() => run(selectedIds, 'purge')}
           >
+            <Trash2 aria-hidden="true" size={14} />
             {pending ? 'Working…' : 'Delete permanently'}
           </button>
         </div>
@@ -161,7 +166,7 @@ export function ArchivedCustomers({ rows }: { rows: ArchivedCustomerRow[] }) {
       ) : null}
 
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-sm">
+        <table className="crm-data-table w-full border-collapse text-left text-sm">
           <thead className="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
             <tr className="border-b border-zinc-200 dark:border-zinc-800">
               <th scope="col" className="w-10 px-4 py-2" />

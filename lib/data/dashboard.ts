@@ -132,7 +132,8 @@ export async function getWatchlist(): Promise<Watchlist> {
             AND d.document_expiry_date < CURDATE()) AS expired,
         (SELECT COUNT(*) FROM quotes q
            JOIN customers cu ON cu.id = q.customer_id
-          WHERE cu.deleted_at IS NULL AND q.status IN ('DRAFT', 'SENT', 'PENDING')) AS open_quotes,
+          WHERE cu.deleted_at IS NULL AND q.delete_requested_at IS NULL
+            AND q.status IN ('DRAFT', 'SENT', 'PENDING')) AS open_quotes,
         (SELECT COUNT(*) FROM customers
           WHERE customer_id_status_id IS NULL AND deleted_at IS NULL) AS no_status`);
 

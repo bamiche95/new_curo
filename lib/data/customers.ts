@@ -1387,6 +1387,18 @@ export async function updateCustomer(id: string, input: CustomerInput): Promise<
   }
 }
 
+/**
+ * What a customer's Updates tab leaves out.
+ *
+ * A quote's field-level rows (`entity_type = 'QUOTE'` *and* a `field_name`) belong to the
+ * quote, not to the account: one save writes a row per changed field, and they are what
+ * the quote's own Updates tab shows (see `getQuoteActivity` in `lib/data/quotes.ts`).
+ * The customer keeps the summary row each save writes, so the tab stays a list of what
+ * happened rather than a diff of it.
+ */
+const TRAIL_VISIBLE =
+  "(ca.entity_type IS NULL OR ca.entity_type <> 'QUOTE' OR ca.field_name IS NULL)";
+
 /** Badge counts for the customer tabs (cheap COUNTs on customer_id). */
 export async function getCustomerTabCounts(
   customerId: string
@@ -1401,8 +1413,9 @@ export async function getCustomerTabCounts(
     documents: number;
   }>(
     `SELECT (SELECT COUNT(*) FROM contacts t WHERE t.customer_id = ?) AS contacts,
-            (SELECT COUNT(*) FROM quotes q WHERE q.customer_id = ?) AS quotes,
-            (SELECT COUNT(*) FROM customer_activity ca WHERE ca.customer_id = ?) AS updates,
+            (SELECT COUNT(*) FROM quotes q WHERE q.customer_id = ? AND q.delete_requested_at IS NULL) AS quotes,
+            (SELECT COUNT(*) FROM customer_activity ca
+              WHERE ca.customer_id = ? AND ${TRAIL_VISIBLE}) AS updates,
             (SELECT COUNT(*) FROM communications c WHERE c.customer_id = ?) AS comments,
             (SELECT COUNT(*) FROM documents d WHERE d.customer_id = ?) AS documents`,
     [customerId, customerId, customerId, customerId, customerId]
@@ -1757,6 +1770,7 @@ export async function getCustomerQuotes(customerId: string): Promise<QuoteRow[]>
        LEFT JOIN quote_types qt ON qt.id = q.quote_type_id
        LEFT JOIN users creator ON creator.id = q.created_by
       WHERE q.customer_id = ?
+        AND q.delete_requested_at IS NULL
       ORDER BY q.quote_date DESC, q.created_at DESC`,
     [customerId]
   );
@@ -1794,6 +1808,14 @@ export async function getCustomerCommunications(
   return { rows, total, page, pageCount };
 }
 
+/**
+ * A customer's edit history, newest first: every change to the account and to its
+ * records, whoever made it.
+ *
+ * A quote's field-level rows are the quote's own history and are left out here — the
+ * summary row each save writes is what a customer's tab shows (see `TRAIL_VISIBLE` and
+ * the quote's own Updates tab).
+ */
 export async function getCustomerActivity(
   customerId: string,
   options: { page?: number; pageSize?: number } = {}
@@ -1802,7 +1824,9 @@ export async function getCustomerActivity(
 
   const pageSize = options.pageSize ?? 20;
   const totalRow = await queryOne<{ total: number }>(
-    'SELECT COUNT(*) AS total FROM customer_activity WHERE customer_id = ?',
+    `SELECT COUNT(*) AS total
+       FROM customer_activity ca
+      WHERE ca.customer_id = ? AND ${TRAIL_VISIBLE}`,
     [customerId]
   );
   const total = Number(totalRow?.total ?? 0);
@@ -1814,7 +1838,7 @@ export async function getCustomerActivity(
             ca.description, ca.created_at, u.name AS actor_name
        FROM customer_activity ca
        LEFT JOIN users u ON u.id = ca.actor_id
-      WHERE ca.customer_id = ?
+      WHERE ca.customer_id = ? AND ${TRAIL_VISIBLE}
       ORDER BY ca.created_at DESC
       LIMIT ? OFFSET ?`,
     [customerId, pageSize, (page - 1) * pageSize]

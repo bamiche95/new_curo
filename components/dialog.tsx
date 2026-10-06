@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { X } from 'lucide-react';
 
 /**
  * A modal built on the native `<dialog>` element.
@@ -43,24 +44,29 @@ export function Dialog({
         if (event.target === dialogRef.current) onClose();
       }}
       aria-labelledby={titleId}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-0 text-zinc-900 backdrop:bg-black/50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50"
+      className="crm-dialog m-auto max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border p-0 text-zinc-900 dark:text-zinc-50"
     >
-      <div className="relative p-5">
-        <h2 id={titleId} className="pr-10 text-base font-semibold text-zinc-900 dark:text-zinc-50">
-          {title}
-        </h2>
-        {description ? <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{description}</p> : null}
+      <div>
+        <div className="crm-dialog-heading relative border-b px-6 py-5 pr-16">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-800 dark:text-emerald-300">
+            Curo workspace
+          </p>
+          <h2 id={titleId} className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+            {title}
+          </h2>
+          {description ? <p className="mt-1 text-sm leading-6 text-zinc-600 dark:text-zinc-400">{description}</p> : null}
 
-        <div className="mt-5">{children}</div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="crm-secondary-button absolute right-4 top-4 grid size-9 place-items-center rounded-lg border transition"
+          >
+            <X aria-hidden="true" size={17} />
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="absolute right-3 top-3 rounded-md border border-zinc-300 px-2 py-1 text-xs text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-        >
-          ✕
-        </button>
+        <div className="p-6">{children}</div>
       </div>
     </dialog>
   );

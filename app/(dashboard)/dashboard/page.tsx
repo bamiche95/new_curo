@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Building2, Clock3, ContactRound, MessageCircleMore } from 'lucide-react';
 
-import { StatusBadge } from '@/components/badges';
+import { IndustryBarChart, type IndustryBar } from '@/components/dashboard/industry-bar-chart';
+import { StatusDonutChart, type StatusSlice } from '@/components/dashboard/status-donut-chart';
 import {
   getDashboardStats,
   getRecentCommunications,
@@ -15,6 +17,29 @@ export const metadata: Metadata = {
   title: 'Dashboard',
 };
 
+/**
+ * The counter row's tints and the icon colour that sits on each. The card's surface
+ * itself comes from `.crm-stat-card` + `.crm-stat-card--<tone>` in `globals.css`.
+ */
+const CARD_TONES = {
+  green: {
+    card: 'crm-stat-card--green',
+    icon: 'bg-white/75 text-emerald-700 dark:bg-white/10 dark:text-emerald-300',
+  },
+  blue: {
+    card: 'crm-stat-card--blue',
+    icon: 'bg-white/75 text-sky-700 dark:bg-white/10 dark:text-sky-300',
+  },
+  amber: {
+    card: 'crm-stat-card--amber',
+    icon: 'bg-white/75 text-amber-700 dark:bg-white/10 dark:text-amber-300',
+  },
+  rose: {
+    card: 'crm-stat-card--rose',
+    icon: 'bg-white/75 text-rose-700 dark:bg-white/10 dark:text-rose-300',
+  },
+} as const;
+
 export default async function DashboardPage() {
   const [stats, statusBreakdown, industries, watchlist, communications] = await Promise.all([
     getDashboardStats(),
@@ -25,13 +50,38 @@ export default async function DashboardPage() {
   ]);
 
   const cards = [
-    { label: 'Customers', value: stats.customers, hint: 'Migrated accounts' },
-    { label: 'Contacts', value: stats.contacts, hint: 'People on file' },
-    { label: 'Communications', value: stats.communications, hint: 'Comments & mentions' },
-    { label: 'Last 30 days', value: stats.recentCommunications, hint: 'New communications' },
-  ];
+    { label: 'Customers', value: stats.customers, hint: 'Migrated accounts', icon: Building2, tone: 'green' },
+    { label: 'Contacts', value: stats.contacts, hint: 'People on file', icon: ContactRound, tone: 'blue' },
+    { label: 'Communications', value: stats.communications, hint: 'Comments & mentions', icon: MessageCircleMore, tone: 'amber' },
+    { label: 'Last 30 days', value: stats.recentCommunications, hint: 'New communications', icon: Clock3, tone: 'rose' },
+  ] as const;
 
-  const customerTotal = Math.max(1, stats.customers);
+  // The donut's arcs: the statuses in their configured order, then the customers
+  // holding none. The component closes the ring if a switched-off status leaves a gap.
+  const statusSlices: StatusSlice[] = statusBreakdown.statuses.map((status) => ({
+    id: status.id,
+    name: status.name,
+    colour: status.colour,
+    count: status.customer_count,
+    href: `/customers?status=${status.id}`,
+  }));
+
+  if (statusBreakdown.unassigned > 0) {
+    statusSlices.push({
+      id: 'none',
+      name: 'No status',
+      colour: null,
+      count: statusBreakdown.unassigned,
+      href: '/customers?status=none',
+    });
+  }
+
+  const industryBars: IndustryBar[] = industries.map((industry) => ({
+    id: industry.id,
+    name: industry.name,
+    count: industry.customer_count,
+    href: `/customers?industry=${industry.id}`,
+  }));
 
   const watchlistItems = [
     { label: 'Documents expiring (30 days)', value: watchlist.documentsExpiringSoon, href: null },
@@ -48,89 +98,53 @@ export default async function DashboardPage() {
       </div>
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map((card) => (
-          <div
-            key={card.label}
-            className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950"
-          >
-            <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{card.label}</p>
-            <p className="mt-2 text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-              {formatNumber(card.value)}
-            </p>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-500">{card.hint}</p>
-          </div>
-        ))}
+        {cards.map((card) => {
+          const tone = CARD_TONES[card.tone];
+
+          return (
+            <div
+              key={card.label}
+              className={`crm-stat-card ${tone.card} relative overflow-hidden rounded-xl border p-5`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">{card.label}</p>
+                <span className={`grid size-10 place-items-center rounded-xl ${tone.icon}`}>
+                  <card.icon aria-hidden="true" size={19} strokeWidth={1.9} />
+                </span>
+              </div>
+              <p className="mt-2 text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+                {formatNumber(card.value)}
+              </p>
+              <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{card.hint}</p>
+            </div>
+          );
+        })}
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-          <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
+        <section className="crm-panel rounded-xl border">
+          <div className="crm-section-heading flex items-center justify-between border-b px-5 py-3">
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Customers by status</h2>
             <Link href="/customers" className="text-xs text-zinc-600 underline dark:text-zinc-400">
               View all
             </Link>
           </div>
-          <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
-            {statusBreakdown.statuses.map((status) => (
-              <li key={status.id} className="px-5 py-3">
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <StatusBadge name={status.name} colour={status.colour} href={`/customers?status=${status.id}`} />
-                  <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
-                    {formatNumber(status.customer_count)}
-                  </span>
-                </div>
-                <div className="mt-2 h-1.5 w-full rounded bg-zinc-100 dark:bg-zinc-900">
-                  <div
-                    className="h-1.5 rounded bg-zinc-400 dark:bg-zinc-600"
-                    style={{ width: `${Math.round((status.customer_count / customerTotal) * 100)}%` }}
-                  />
-                </div>
-              </li>
-            ))}
-            {statusBreakdown.unassigned > 0 ? (
-              <li className="px-5 py-3">
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <StatusBadge name={null} href="/customers?status=none" />
-                  <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
-                    {formatNumber(statusBreakdown.unassigned)}
-                  </span>
-                </div>
-              </li>
-            ) : null}
-          </ul>
+          <StatusDonutChart slices={statusSlices} total={stats.customers} />
         </section>
 
-        <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-          <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
+        <section className="crm-panel rounded-xl border">
+          <div className="crm-section-heading flex items-center justify-between border-b px-5 py-3">
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Top industries</h2>
             <Link href="/customers" className="text-xs text-zinc-600 underline dark:text-zinc-400">
               Filter
             </Link>
           </div>
-          {industries.length === 0 ? (
-            <p className="px-5 py-6 text-sm text-zinc-500 dark:text-zinc-400">No industries assigned yet.</p>
-          ) : (
-            <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {industries.map((industry) => (
-                <li key={industry.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
-                  <Link
-                    href={`/customers?industry=${industry.id}`}
-                    className="text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-300"
-                  >
-                    {industry.name}
-                  </Link>
-                  <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
-                    {formatNumber(industry.customer_count)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <IndustryBarChart bars={industryBars} />
         </section>
       </div>
 
-      <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
+      <section className="crm-panel rounded-xl border">
+        <div className="crm-section-heading border-b px-5 py-3">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Compliance &amp; pipeline watchlist</h2>
         </div>
         <dl className="grid grid-cols-1 divide-y divide-zinc-200 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 dark:divide-zinc-800">
@@ -151,8 +165,8 @@ export default async function DashboardPage() {
         </dl>
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
+      <section className="crm-panel rounded-xl border">
+        <div className="crm-section-heading flex items-center justify-between border-b px-5 py-4">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Recent communications</h2>
           <Link
             href="/customers"

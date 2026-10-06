@@ -17,6 +17,9 @@ export type SettingsOverview = {
   industriesInactive: number;
   statuses: number;
   quoteTypes: number;
+  /** The mirrored catalogue a quote's lines are raised against. */
+  products: number;
+  services: number;
   assignmentGroups: number;
   users: number;
   admins: number;
@@ -31,6 +34,8 @@ export async function getSettingsOverview(): Promise<SettingsOverview> {
     industries_inactive: number;
     statuses: number;
     quote_types: number;
+    products: number;
+    services: number;
     assignment_groups: number;
     users: number;
     admins: number;
@@ -38,6 +43,8 @@ export async function getSettingsOverview(): Promise<SettingsOverview> {
              (SELECT COUNT(*) FROM industries WHERE is_active = 0) AS industries_inactive,
              (SELECT COUNT(*) FROM customer_id_statuses) AS statuses,
              (SELECT COUNT(*) FROM quote_types) AS quote_types,
+             (SELECT COUNT(*) FROM products) AS products,
+             (SELECT COUNT(*) FROM services) AS services,
              (SELECT COUNT(*) FROM assignment_groups) AS assignment_groups,
              (SELECT COUNT(*) FROM users) AS users,
              (SELECT COUNT(*) FROM users WHERE is_admin = 1) AS admins`);
@@ -47,6 +54,8 @@ export async function getSettingsOverview(): Promise<SettingsOverview> {
     industriesInactive: Number(row?.industries_inactive ?? 0),
     statuses: Number(row?.statuses ?? 0),
     quoteTypes: Number(row?.quote_types ?? 0),
+    products: Number(row?.products ?? 0),
+    services: Number(row?.services ?? 0),
     assignmentGroups: Number(row?.assignment_groups ?? 0),
     users: Number(row?.users ?? 0),
     admins: Number(row?.admins ?? 0),

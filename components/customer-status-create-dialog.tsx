@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { Plus } from 'lucide-react';
 
 import { Dialog } from '@/components/dialog';
 import {
@@ -36,8 +37,9 @@ export function CustomerStatusCreateDialog({ canManage }: { canManage: boolean }
       <button
         type="button"
         onClick={open}
-        className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
+        className="crm-primary-button inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition"
       >
+        <Plus aria-hidden="true" size={16} strokeWidth={2.2} />
         New status
       </button>
 

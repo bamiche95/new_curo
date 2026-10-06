@@ -3,6 +3,8 @@
  * types can be used from anywhere).
  */
 
+import type { QuoteLayout, QuoteLineValues, QuoteMoneyCell } from '@/lib/quote-layout';
+
 export type PagedResult<TRow> = {
   rows: TRow[];
   total: number;
@@ -278,6 +280,23 @@ export type SavedViewRow = {
   updated_at: Date;
 };
 
+/**
+ * A saved report belonging to one user (`user_saved_reports`).
+ *
+ * Its `config` is the report itself — columns, filters, grouping, measures, sort, the
+ * row toggles — exactly as `stateToSavedReportConfig` wrote it, and is left unparsed
+ * here so `lib/data/reports.ts` can hand it to `savedReportToState`, which validates
+ * every part of it against the field registry.
+ */
+export type SavedReportRow = {
+  id: string;
+  name: string;
+  entity: string;
+  is_default: number;
+  config: unknown;
+  updated_at: Date;
+};
+
 
 /** One row of the flexible contacts data table (every column the registry can show). */
 export type ContactTableRow = {
@@ -309,3 +328,320 @@ export type CustomerFilters = {
   statusId?: string;
   industryId?: string;
 };
+
+/** One row of the flexible quotes data table (every column the registry can show). */
+export type QuoteTableRow = {
+  id: string;
+  /** The business number, `RM####` from RM3000 (NULL for a legacy row without one). */
+  quote_no: string | null;
+  quote_name: string;
+  quote_date: Date;
+  valid_until: Date | null;
+  status: string;
+  quote_type_name: string | null;
+  /** DECIMAL columns arrive from mysql2 as strings. */
+  amount: string | null;
+  currency: string;
+  /** The contact the quote was raised for, so the cell can link through. */
+  contact_id: string | null;
+  contact_name: string | null;
+  customer_id: string;
+  customer_name: string;
+  created_by_name: string | null;
+  created_by_email: string | null;
+  created_at: Date;
+  /** The legacy CRM's quote id, NULL until the legacy quotes are imported. */
+  vtiger: number | null;
+};
+
+/**
+ * One choice in a table's picklist filter. `LookupOption` plus a quote count: the
+ * customers table counts customers behind each value, the quotes table quotes.
+ */
+export type QuoteFilterOption = {
+  id: string;
+  name: string;
+  colour: string | null;
+  quote_count: number;
+};
+
+/**
+ * A quote an administrator has been asked to delete (`quotes.delete_requested_at`).
+ * It is hidden from every other screen until the request is approved or denied.
+ */
+export type QuoteDeletionRow = {
+  id: string;
+  quote_no: string | null;
+  quote_name: string;
+  quote_date: Date;
+  status: string;
+  /** DECIMAL columns arrive from mysql2 as strings. */
+  amount: string | null;
+  currency: string;
+  customer_id: string;
+  customer_name: string;
+  contact_name: string | null;
+  /** When the mark was made — the review list is ordered by it. */
+  delete_requested_at: Date | null;
+  delete_requested_by_name: string | null;
+};
+
+/**
+ * A quote that has been deleted for good, read from `quote_deletion_log`
+ * (`action = 'DELETED'`) — the quote itself is gone, so only this record remains.
+ */
+export type PurgedQuoteRow = {
+  id: string;
+  quote_no: string | null;
+  quote_name: string | null;
+  customer_name: string | null;
+  actor_name: string | null;
+  /** How many `quote_items` rows the delete destroyed. */
+  items: number;
+  created_at: Date;
+};
+
+/**
+ * One row of the mirrored product catalogue (`products`, see
+ * `scripts/sql/004_quote_catalogue.sql`). Mirrors Vtiger's `vtiger_products` with
+ * the `vtiger_productcf` custom fields folded in — the names are the app's.
+ */
+export type ProductRow = {
+  id: string;
+  product_no: string | null;
+  name: string;
+  part_number: string | null;
+  category: string | null;
+  manufacturer: string | null;
+  /** Vtiger's `Type` (a multi-select, values separated by `|##|`). */
+  product_type: string | null;
+  container: string | null;
+  container_type: string | null;
+  transport: string | null;
+  charge: string | null;
+  rebate: string | null;
+  ewc_codes: string | null;
+  scheduled_frequency: string | null;
+  usage_unit: string | null;
+  unit_price: string;
+  purchase_cost: string | null;
+  commission_rate: string;
+  qty_per_unit: string;
+  qty_in_stock: string;
+  reorder_level: number;
+  tax_class: string | null;
+  website: string | null;
+  description: string | null;
+  /** Vtiger's `discontinued` read as this instance means it: 1 = active. */
+  is_active: number;
+  sales_start_date: Date | null;
+  sales_end_date: Date | null;
+  source: string;
+  vtiger_product_id: number | null;
+  created_by: string | null;
+  created_at: Date;
+  modified_by: string | null;
+  modified_at: Date;
+};
+
+/** One row of the mirrored service catalogue (`services`). See `ProductRow`. */
+export type ServiceRow = {
+  id: string;
+  service_no: string | null;
+  name: string;
+  category: string | null;
+  service_type: string | null;
+  /** Vtiger's `Unit` — not the same field as `usage_unit`. */
+  unit: string | null;
+  usage_unit: string | null;
+  container: string | null;
+  container_type: string | null;
+  transport: string | null;
+  charge: string | null;
+  rebate: string | null;
+  scheduled_collection: string | null;
+  disposal_charge_per_tonne: string | null;
+  agreed_weight: string | null;
+  rental_per_day: string | null;
+  extra_lifts: string | null;
+  trans_and_service_charges: string | null;
+  doc_charge: string | null;
+  ea_note_charge: string | null;
+  wasted_journey_charge: string | null;
+  quantity: string | null;
+  quantities: string | null;
+  delivery_date: Date | null;
+  qty_per_unit: string;
+  unit_price: string;
+  purchase_cost: string | null;
+  commission_rate: string;
+  tax_class: string | null;
+  website: string | null;
+  description: string | null;
+  is_active: number;
+  sales_start_date: Date | null;
+  sales_end_date: Date | null;
+  source: string;
+  vtiger_service_id: number | null;
+  created_by: string | null;
+  created_at: Date;
+  modified_by: string | null;
+  modified_at: Date;
+};
+
+/**
+ * One line of a quote (`quote_items`). `item_type` says which catalogue table the
+ * line points at — a free-text line has neither id and carries its own name.
+ */
+export type QuoteItemRow = {
+  id: string;
+  quote_id: string;
+  line_no: number;
+  item_type: string;
+  product_id: string | null;
+  service_id: string | null;
+  item_name: string | null;
+  description: string | null;
+  comment: string | null;
+  quantity: string;
+  unit_price: string;
+  discount_percent: string | null;
+  discount_amount: string | null;
+  line_total: string | null;
+  vtiger_lineitem_id: number | null;
+  created_at: Date;
+  modified_at: Date;
+};
+
+
+/** One choice in the quote builder's quote-type picker. */
+export type QuoteTypeOption = {
+  id: string;
+  code: string;
+  name: string;
+  /**
+   * Already resolved: the registry first, the type's own `layout` JSON second (see
+   * `lib/quote-layout.ts`), so the form can swap its line-item table without a
+   * round trip.
+   */
+  layout: QuoteLayout;
+};
+
+/** A contact a quote can be addressed to (`Attention:`, `Hello …`). */
+export type QuoteContactOption = {
+  id: string;
+  name: string;
+  first_name: string | null;
+  email: string | null;
+};
+
+/** What the create form fills in the moment a customer is picked. */
+export type QuoteCustomerContext = {
+  customer: ContactOption;
+  /** Prefill for the printed "Site address": the customer's default address parts. */
+  siteAddress: string;
+  contacts: QuoteContactOption[];
+  /** The contact the quote opens on (the first one), or null when there are none. */
+  defaultContactId: string | null;
+};
+
+/** One catalogue item (`products` ∪ `services`) as the line editor's picker shows it. */
+export type CatalogueItemOption = {
+  id: string;
+  kind: 'PRODUCT' | 'SERVICE';
+  name: string;
+  /** `products.product_no` / `services.service_no`. */
+  reference: string | null;
+  unit: string | null;
+  /** The free-text money-ish fields a money cell may prefill from. */
+  charge: string | null;
+  rebate: string | null;
+  transport: string | null;
+  disposal_charge_per_tonne: string | null;
+  trans_and_service_charges: string | null;
+};
+
+/** One line of a saved quote, as the print view renders it. */
+export type QuoteDocumentLine = {
+  line_no: number;
+  /** The printed item name. */
+  itemName: string;
+  description: string;
+  /** The layout's TEXT cells, by column key. */
+  texts: Record<string, string>;
+  /** The layout's MONEY cells, by column key. */
+  money: Record<string, QuoteMoneyCell>;
+};
+
+/**
+ * A whole quote document in one read: the header, the text areas, the customer and
+ * contact it was raised for, who wrote it, and every line with its cells.
+ */
+export type QuoteDocument = {
+  id: string;
+  quote_no: string | null;
+  quote_name: string;
+  /** The heading over the table; falls back to the layout's when NULL. */
+  document_heading: string | null;
+  /** The opening line; falls back to `Hello <first name>,`. */
+  greeting: string | null;
+  main_body: string | null;
+  notes: string | null;
+  terms_conditions: string | null;
+  /** The columns the money sits in, as recorded at save (`Cost / Transport`). */
+  price_heading: string | null;
+  /** The printed "Site address". */
+  site_address: string | null;
+  quote_date: Date;
+  valid_until: Date | null;
+  status: string;
+  amount: string | null;
+  currency: string;
+  /** NULL for a quote raised without a type — the fallback layout is used. */
+  quote_type: { id: string; code: string | null; name: string | null; layout: unknown } | null;
+  customer: { id: string; name: string; account_no: string };
+  contact: { id: string; name: string; first_name: string | null; email: string | null } | null;
+  owner: { name: string | null; email: string | null } | null;
+  created_at: Date;
+  lines: QuoteDocumentLine[];
+  /**
+   * The mark-for-delete stamp. Only the record page uses it: it decides whether the
+   * quote is announced as waiting for an administrator's decision (and whether the
+   * Edit button is offered at all).
+   */
+  delete_requested_at: Date | null;
+  delete_requested_by_name: string | null;
+};
+
+/**
+ * Everything the edit form opens with: the stored header, the quote's own type (so a
+ * type switched off after the fact still opens with the columns it printed) and the
+ * lines, read back through the layout exactly as the create form would have sent them.
+ */
+export type QuoteEditData = {
+  id: string;
+  quote_no: string | null;
+  customerId: string;
+  customerName: string;
+  customerAccountNo: string;
+  /** Who raised the quote; NULL on a legacy row that has no creator recorded. */
+  owner: { name: string | null; email: string | null } | null;
+  type: QuoteTypeOption | null;
+  contactId: string | null;
+  quoteName: string;
+  documentHeading: string | null;
+  greeting: string | null;
+  mainBody: string | null;
+  notes: string | null;
+  termsConditions: string | null;
+  siteAddress: string | null;
+  /** `yyyy-mm-dd`, ready for a date input. */
+  quoteDate: string;
+  /** `yyyy-mm-dd`, or empty when the quote never expires. */
+  validUntil: string;
+  status: string;
+  /** The stored amount as typed; empty when the quote carries none. */
+  amount: string;
+  lines: QuoteLineValues[];
+};
+

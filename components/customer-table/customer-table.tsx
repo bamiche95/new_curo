@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState, useTransition } from 'react';
 import { useTable, type RowSelectionState } from '@tanstack/react-table';
+import { Archive, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, Users, X } from 'lucide-react';
 
 import { createCustomerColumns } from '@/components/customer-table/columns';
 import { ColumnFilterField, ColumnPicker } from '@/components/table/filters';
@@ -24,9 +25,15 @@ import type { CustomerTableRow, LookupOption } from '@/lib/data/types';
 import { formatNumber } from '@/lib/format';
 
 const buttonClasses =
-  'rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'crm-secondary-button inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:cursor-not-allowed disabled:opacity-40';
 const controlClasses =
-  'rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'crm-input-control rounded-lg border px-2.5 py-1.5 text-sm shadow-sm outline-none transition';
+
+/** Shared look for every header cell. `h-10` matters: the filter row sticks at `top-10`. */
+const headCell =
+  'sticky z-20 h-10 whitespace-nowrap border-b border-zinc-200 bg-zinc-50 px-4 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400';
+const filterCell =
+  'sticky top-10 z-10 border-b border-zinc-200 bg-zinc-50 px-4 py-2.5 align-top font-normal normal-case tracking-normal dark:border-zinc-800 dark:bg-zinc-900';
 
 /** Stable empty value, so "nothing is selected" never creates a new object. */
 const NO_SELECTION: RowSelectionState = {};
@@ -151,9 +158,16 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {/* Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${
+              filterCount === 0
+                ? 'border-zinc-200 bg-white text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
+                : 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
+            }`}
+          >
             {filterCount === 0 ? 'No filters' : `${filterCount} filtered column${filterCount === 1 ? '' : 's'}`}
           </span>
 
@@ -164,10 +178,11 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
               aria-expanded={openColumns}
               onClick={() => setOpenColumns((open) => !open)}
             >
+              <SlidersHorizontal aria-hidden="true" size={14} />
               Columns ({state.cols.length}/{CUSTOMER_COLUMNS.length})
             </button>
             {openColumns ? (
-              <div className="absolute right-0 z-40 mt-1 w-56 rounded-lg border border-zinc-200 bg-white p-3 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+              <div className="absolute left-0 z-40 mt-2 w-60 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl ring-1 ring-black/5 dark:border-zinc-700 dark:bg-zinc-900 dark:ring-white/5">
                 <ColumnPicker
                   columns={CUSTOMER_COLUMNS}
                   visible={visibility}
@@ -184,16 +199,18 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/customers/new"
-            className="rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
-          >
-            New customer
-          </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {archiveError ? (
+            <span
+              role="alert"
+              className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 dark:bg-red-950/60 dark:text-red-300"
+            >
+              {archiveError}
+            </span>
+          ) : null}
 
           {selectedIds.length > 0 ? (
-            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium tabular-nums text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
               {selectedIds.length} selected
             </span>
           ) : null}
@@ -207,21 +224,25 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
                 ? 'Select customers to archive'
                 : `Archive ${selectedIds.length} customer${selectedIds.length === 1 ? '' : 's'}`
             }
-            className="rounded-lg border border-red-300 px-2.5 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
+            className="crm-danger-button inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:cursor-not-allowed disabled:opacity-40"
           >
+            <Archive aria-hidden="true" size={14} />
             {isArchiving ? 'Archiving…' : 'Archive'}
           </button>
 
-          {archiveError ? (
-            <span role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {archiveError}
-            </span>
-          ) : null}
+          <Link
+            href="/customers/new"
+            className="crm-primary-button inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm transition"
+          >
+            <Plus aria-hidden="true" size={15} strokeWidth={2.2} />
+            New customer
+          </Link>
         </div>
       </div>
 
+      {/* Table panel */}
       <div
-        className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white transition dark:border-zinc-800 dark:bg-zinc-950 ${
+        className={`crm-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-zinc-200/80 shadow-sm transition dark:border-zinc-800 ${
           isPending ? 'opacity-60' : ''
         }`}
       >
@@ -234,17 +255,14 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
             <input type="hidden" name="size" value={state.size} />
             {state.viewId ? <input type="hidden" name="view" value={state.viewId} /> : null}
 
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            <table className="crm-data-table w-full border-collapse text-left text-sm">
+              <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr key={headerGroup.id}>
                     {/* Leading selection column: hand-rendered, because it is a control
                         rather than a data column (so the picker, saved views and the
                         filter row are untouched). */}
-                    <th
-                      scope="col"
-                      className="sticky top-0 z-20 h-10 w-10 border-b border-zinc-200 bg-zinc-50 px-3 dark:border-zinc-800 dark:bg-zinc-900"
-                    >
+                    <th scope="col" className={`${headCell} top-0 w-10 px-3`}>
                       <input
                         type="checkbox"
                         aria-label="Select all customers on this page"
@@ -252,7 +270,7 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
                         checked={table.getIsAllPageRowsSelected()}
                         onChange={table.getToggleAllPageRowsSelectedHandler()}
                         disabled={isArchiving}
-                        className="h-4 w-4 cursor-pointer"
+                        className="h-4 w-4 cursor-pointer rounded accent-zinc-900 dark:accent-zinc-100"
                       />
                     </th>
                     {headerGroup.headers.map((header) => {
@@ -264,133 +282,145 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
                         <th
                           key={header.id}
                           scope="col"
-                          className={`sticky top-0 z-20 h-10 whitespace-nowrap border-b border-zinc-200 bg-zinc-50 px-4 font-medium dark:border-zinc-800 dark:bg-zinc-900 ${
-                            definition.align === 'right' ? 'text-right' : ''
-                          }`}
+                          className={`${headCell} top-0 ${definition.align === 'right' ? 'text-right' : ''}`}
                         >
-                        <div
-                          className={`flex items-center gap-1.5 ${
-                            definition.align === 'right' ? 'justify-end' : ''
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            title={`Sort by ${definition.label}`}
-                            className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-50"
-                            onClick={() => apply({ sort: key, dir: sorted && state.dir === 'asc' ? 'desc' : 'asc' })}
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              definition.align === 'right' ? 'justify-end' : ''
+                            }`}
                           >
-                            {definition.label}
-                            {sorted ? <span aria-hidden>{state.dir === 'asc' ? '▲' : '▼'}</span> : null}
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              title={`Sort by ${definition.label}`}
+                              className={`inline-flex items-center gap-1 uppercase tracking-wider transition hover:text-zinc-900 dark:hover:text-zinc-50 ${
+                                sorted ? 'text-zinc-900 dark:text-zinc-50' : ''
+                              }`}
+                              onClick={() => apply({ sort: key, dir: sorted && state.dir === 'asc' ? 'desc' : 'asc' })}
+                            >
+                              {definition.label}
+                              {sorted ? (
+                                state.dir === 'asc' ? (
+                                  <ArrowUp aria-hidden="true" size={12} strokeWidth={2.5} />
+                                ) : (
+                                  <ArrowDown aria-hidden="true" size={12} strokeWidth={2.5} />
+                                )
+                              ) : null}
+                            </button>
+                          </div>
+                        </th>
+                      );
+                    })}
+                    <th className={`${headCell} top-0`} />
+                  </tr>
+                ))}
 
+                <tr>
+                  <th className={`${filterCell} px-3`} />
+                  {table.getVisibleLeafColumns().map((column) => {
+                    const key = column.id as CustomerColumnKey;
+                    const definition = columnDef(key);
+
+                    return (
+                      <th key={column.id} className={filterCell}>
+                        <ColumnFilterField
+                          column={definition}
+                          values={state.filters[key] ?? []}
+                          range={state.ranges[key] ?? {}}
+                          options={
+                            key === 'status'
+                              ? statuses
+                              : key === 'industry'
+                                ? industries
+                                : key === 'assigned_to'
+                                  ? owners
+                                  : []
+                          }
+                        />
                       </th>
                     );
                   })}
-                  <th className="sticky top-0 z-20 h-10 border-b border-zinc-200 bg-zinc-50 px-4 dark:border-zinc-800 dark:bg-zinc-900" />
+                  <th className={filterCell}>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={clearHref}
+                        className="crm-secondary-button inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-sm transition"
+                      >
+                        <X aria-hidden="true" size={13} />
+                        Clear
+                      </Link>
+                      <button
+                        type="submit"
+                        className="crm-primary-button inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium shadow-sm transition disabled:opacity-50"
+                      >
+                        <Search aria-hidden="true" size={13} />
+                        Search
+                      </button>
+                    </div>
+                  </th>
                 </tr>
-              ))}
-
-              <tr>
-                <th className="sticky top-10 z-10 border-b border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900" />
-                {table.getVisibleLeafColumns().map((column) => {
-                  const key = column.id as CustomerColumnKey;
-                  const definition = columnDef(key);
-
-                  return (
-                    <th
-                      key={column.id}
-                      className="sticky top-10 z-10 border-b border-zinc-200 bg-zinc-50 px-4 py-2 align-top font-normal normal-case dark:border-zinc-800 dark:bg-zinc-900"
-                    >
-                      <ColumnFilterField
-                        column={definition}
-                        values={state.filters[key] ?? []}
-                        range={state.ranges[key] ?? {}}
-                        options={
-                          key === 'status'
-                            ? statuses
-                            : key === 'industry'
-                              ? industries
-                              : key === 'assigned_to'
-                                ? owners
-                                : []
-                        }
-                      />
-                    </th>
-                  );
-                })}
-                <th className="sticky top-10 z-10 border-b border-zinc-200 bg-zinc-50 px-4 py-2 align-top font-normal normal-case dark:border-zinc-800 dark:bg-zinc-900">
-                  <div className="flex items-center gap-2">
-                    <Link
-                      href={clearHref}
-                      className="whitespace-nowrap rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    >
-                      Clear
-                    </Link>
-                    <button
-                      type="submit"
-                      className="whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
-                    >
-                      Search
-                    </button>
-                  </div>
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {table.getRowModel().rows.length === 0 ? (
-                <tr>
-                  <td colSpan={state.cols.length + 1} className="px-4 py-12 text-center text-zinc-500 dark:text-zinc-400">
-                    No customers match these filters.
-                  </td>
-                </tr>
-              ) : (
-                table.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={`relative cursor-pointer transition hover:bg-zinc-50 dark:hover:bg-zinc-900/60 ${
-                      row.getIsSelected() ? 'bg-zinc-50 dark:bg-zinc-900/60' : ''
-                    }`}
-                  >
-                    {/* `relative z-10` keeps the checkbox above the row-wide link overlay. */}
-                    <td className="relative z-10 w-10 px-3 py-3 align-middle">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${row.original.name}`}
-                        checked={row.getIsSelected()}
-                        onChange={row.getToggleSelectedHandler()}
-                        disabled={isArchiving}
-                        className="h-4 w-4 cursor-pointer"
-                      />
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                {table.getRowModel().rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={state.cols.length + 1} className="px-4 py-16 text-center">
+                      <div className="mx-auto flex max-w-xs flex-col items-center gap-2">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500">
+                          <Users aria-hidden="true" size={18} />
+                        </span>
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                          No customers match these filters.
+                        </p>
+                      </div>
                     </td>
-                    {row
-                      .getAllCells()
-                      .filter((cell) => cell.column.getIsVisible())
-                      .map((cell) => (
-                        // `group/cell` reveals the hover pencil. The cell is deliberately left
-                        // unpositioned: the Account link's overlay is anchored to the row <tr>,
-                        // which is what makes the whole row click-through.
-                        <td
-                          key={cell.id}
-                          className={`group/cell px-4 py-3 text-zinc-600 dark:text-zinc-400 ${
-                            columnDef(cell.column.id as CustomerColumnKey).align === 'right' ? 'text-right' : ''
-                          }`}
-                        >
-                          <table.FlexRender cell={cell} />
-                        </td>
-                      ))}
                   </tr>
-                ))
-              )}
-            </tbody>
-              </table>
-            </Form>
+                ) : (
+                  table.getRowModel().rows.map((row) => (
+                    <tr
+                      key={row.id}
+                      className={`relative cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-900/60 ${
+                        row.getIsSelected() ? 'bg-zinc-100/70 dark:bg-zinc-900/80' : ''
+                      }`}
+                    >
+                      {/* `relative z-10` keeps the checkbox above the row-wide link overlay. */}
+                      <td className="relative z-10 w-10 px-3 py-3.5 align-middle">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${row.original.name}`}
+                          checked={row.getIsSelected()}
+                          onChange={row.getToggleSelectedHandler()}
+                          disabled={isArchiving}
+                          className="h-4 w-4 cursor-pointer rounded accent-zinc-900 dark:accent-zinc-100"
+                        />
+                      </td>
+                      {row
+                        .getAllCells()
+                        .filter((cell) => cell.column.getIsVisible())
+                        .map((cell) => (
+                          // `group/cell` reveals the hover pencil. The cell is deliberately left
+                          // unpositioned: the Account link's overlay is anchored to the row <tr>,
+                          // which is what makes the whole row click-through.
+                          <td
+                            key={cell.id}
+                            className={`group/cell px-4 py-3.5 text-zinc-600 dark:text-zinc-300 ${
+                              columnDef(cell.column.id as CustomerColumnKey).align === 'right' ? 'text-right tabular-nums' : ''
+                            }`}
+                          >
+                            <table.FlexRender cell={cell} />
+                          </td>
+                        ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </Form>
         </div>
       </div>
 
+      {/* Pagination */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 text-sm">
         <div className="flex items-center gap-2">
-          <span className="text-zinc-500 dark:text-zinc-400">Rows per page</span>
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">Rows per page</span>
           <select
             aria-label="Rows per page"
             className={controlClasses}
@@ -405,8 +435,9 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
           </select>
         </div>
 
-        <span className="text-zinc-600 dark:text-zinc-400">
-          {formatNumber(total)} customer{total === 1 ? '' : 's'} · page {page} of {pageCount}
+        <span className="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+          <span className="font-medium text-zinc-900 dark:text-zinc-100">{formatNumber(total)}</span> customer
+          {total === 1 ? '' : 's'} · page {page} of {pageCount}
         </span>
 
         <div className="flex items-center gap-2">
@@ -416,6 +447,7 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
             disabled={page <= 1}
             onClick={() => apply({ page: page - 1 })}
           >
+            <ChevronLeft aria-hidden="true" size={14} />
             Previous
           </button>
           <button
@@ -425,6 +457,7 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
             onClick={() => apply({ page: page + 1 })}
           >
             Next
+            <ChevronRight aria-hidden="true" size={14} />
           </button>
         </div>
       </div>

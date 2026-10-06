@@ -1,26 +1,263 @@
 @import "tailwindcss";
 
+/*
+ * The app runs as a single light theme: a white surface and black ink. Tailwind's
+ * `dark:` variant is overridden to never match, so every `dark:` utility is inert and
+ * the light styles below always win.
+ */
+@custom-variant dark (&:where(.force-light, .force-light *));
+
 :root {
+  color-scheme: light;
   --background: #ffffff;
-  --foreground: #171717;
+  --foreground: #000000;
+  --surface: #ffffff;
+  --surface-raised: #fafafa;
+  --line: #e4e4e7;
+  --muted: #52525b;
+  --accent: #087f5b;
+  --accent-strong: #066849;
+  --accent-soft: #e3f5eb;
+  --highlight: #f2a93b;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-poppins);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-poppins), sans-serif;
+}
+
+.crm-shell {
+  background-color: var(--background);
+}
+
+.crm-header {
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border-color: var(--line);
+  box-shadow: 0 1px 0 rgb(21 62 43 / 3%), 0 8px 24px rgb(21 62 43 / 4%);
+  backdrop-filter: blur(14px);
+}
+
+/*
+ * The collapsible sidebar sharing the header's translucent surface, so the shell
+ * reads as one piece of chrome.
+ */
+.crm-sidebar {
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.crm-brand-mark {
+  background: var(--accent);
+  color: white;
+  box-shadow: 0 5px 12px rgb(8 127 91 / 22%);
+}
+
+.crm-nav-link {
+  color: var(--muted);
+}
+
+.crm-nav-link:hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.crm-panel {
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(24 68 47 / 4%), 0 1px 2px rgb(24 68 47 / 3%);
+}
+
+/*
+ * The dashboard's four counters are tinted rather than plain cards, so the row reads
+ * at a glance. Each tone only names its own tint; the card rule below does the rest,
+ * and the dark palette swaps each tint for its deep equivalent.
+ */
+.crm-stat-card {
+  --stat-tint: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--stat-tint) 62%, var(--line));
+  background: linear-gradient(
+    135deg,
+    var(--stat-tint),
+    color-mix(in srgb, var(--stat-tint) 46%, var(--surface))
+  );
+  box-shadow: 0 8px 24px rgb(24 68 47 / 4%), 0 1px 2px rgb(24 68 47 / 3%);
+}
+
+.crm-stat-card--green {
+  --stat-tint: #d7f2e3;
+}
+
+.crm-stat-card--blue {
+  --stat-tint: #d9e9fc;
+}
+
+.crm-stat-card--amber {
+  --stat-tint: #fbeed2;
+}
+
+.crm-stat-card--rose {
+  --stat-tint: #fae0e7;
+}
+
+/*
+ * The industry bars: a soft track in the accent's own tint, with the fill darkening
+ * towards it so the two read as one colour rather than an arbitrary pair.
+ */
+.crm-bar-track {
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
+}
+
+.crm-bar-fill {
+  background: linear-gradient(90deg, var(--accent-strong), var(--accent));
+}
+
+.crm-primary-button {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 10px rgb(8 127 91 / 18%);
+}
+
+.crm-primary-button:hover:not(:disabled) {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 7px 15px rgb(8 127 91 / 22%);
+}
+
+.crm-secondary-button {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.crm-secondary-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.crm-danger-button {
+  border-color: #f3c7c1;
+  background: #fff7f5;
+  color: #ae3f32;
+}
+
+.crm-danger-button:hover:not(:disabled) {
+  border-color: #e8a79d;
+  background: #ffebe7;
+}
+
+.crm-input-control {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--foreground);
+}
+
+.crm-input-control:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.crm-dialog {
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgb(15 45 30 / 24%);
+}
+
+.crm-dialog-heading {
+  border-color: var(--line);
+  background: linear-gradient(110deg, var(--accent-soft), var(--surface) 72%);
+}
+
+.crm-form-section {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 44%, var(--surface));
+}
+
+.crm-data-table thead,
+.crm-data-table thead th {
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.crm-data-table tbody tr:hover {
+  background: color-mix(in srgb, var(--accent-soft) 64%, var(--surface));
+}
+
+.crm-data-table th,
+.crm-data-table td {
+  border-color: var(--line);
+}
+
+.crm-data-table tbody tr {
+  border-color: var(--line);
+}
+
+.crm-section-heading {
+  border-color: var(--line);
+}
+
+.crm-dialog::backdrop {
+  background: rgb(12 35 24 / 44%);
+  backdrop-filter: blur(4px);
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+
+/*
+ * The printable quote's line table is coloured — a green header band and a very light
+ * green stripe on alternate rows. A browser drops background colours when printing
+ * unless it is told they are not decoration to save ink, so the document asks for them;
+ * the property inherits, so one rule covers the table.
+ */
+.quote-document {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/*
+ * The printable report (`/reports/print`) is a table with a light header band, so it
+ * asks for its colours the same way — and it drops its card's border and padding when
+ * it prints, so the first row does not start below a gap of empty white.
+ */
+.report-document {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+
+/*
+ * The printable quote (`/quotes/<id>/print`) prints on A4 with the margins the
+ * legacy PDFs use. The dotted background is dropped so the page is white, and the
+ * document's own footer reserves the space it occupies at the bottom of each page.
+ */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  body {
+    background: #fff;
+    background-image: none;
+  }
 }

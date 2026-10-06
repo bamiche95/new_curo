@@ -10,6 +10,31 @@ export const metadata: Metadata = {
   title: 'Edit customer',
 };
 
+/** Up to two initials for the avatar (presentation only). */
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  const first = parts[0][0] ?? '';
+  const last = parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : '';
+  return (first + last).toUpperCase();
+}
+
+function HistoryIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      className="mt-0.5 h-4 w-4 shrink-0"
+      aria-hidden
+    >
+      <circle cx="10" cy="10" r="7" />
+      <path d="M10 6v4l2.5 1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /**
  * Edit screen: the same form as the create screen, pre-filled from the customer and
  * its primary address. Archived customers are not editable — an administrator has to
@@ -46,16 +71,31 @@ export default async function EditCustomerPage({ params }: { params: Promise<{ i
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <Link href={`/customers/${customer.id}`} className="text-sm text-zinc-600 underline dark:text-zinc-400">
-          ← Back to {customer.name}
-        </Link>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-          Edit customer
-        </h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Every change is recorded on the customer&apos;s Updates tab.
-        </p>
+      <Link
+        href={`/customers/${customer.id}`}
+        className="inline-flex items-center gap-1 text-sm text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-50"
+      >
+        <span aria-hidden>←</span> Back to {customer.name}
+      </Link>
+
+      <header className="flex items-center gap-4 rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-lg font-semibold tracking-tight text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900">
+          {initialsOf(customer.name)}
+        </div>
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            Editing
+          </p>
+          <h1 className="truncate text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Edit customer
+          </h1>
+          <p className="truncate text-sm text-zinc-600 dark:text-zinc-400">{customer.name}</p>
+        </div>
+      </header>
+
+      <div className="flex items-start gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50 px-4 py-3 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-400">
+        <HistoryIcon />
+        <p>Every change is recorded on the customer&apos;s Updates tab.</p>
       </div>
 
       <CustomerForm

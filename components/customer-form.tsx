@@ -14,7 +14,7 @@ const initialState: CustomerFormState = {};
 
 const labelClasses = 'block text-sm font-medium text-zinc-700 dark:text-zinc-300';
 const inputClasses =
-  'mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'crm-input-control mt-1 w-full rounded-lg border px-3 py-2 text-sm outline-none transition';
 const errorInputClasses = 'border-red-400 dark:border-red-700';
 
 /** The values the form starts from (a new record, or the customer being edited). */
@@ -176,7 +176,7 @@ export function CustomerForm({
         </p>
       ) : null}
 
-      <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950">
+      <section className="crm-panel rounded-xl border p-5">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Customer</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <Field name="name" label="Account name" values={values} state={state} maxLength={255} required />
@@ -188,7 +188,7 @@ export function CustomerForm({
         </div>
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950">
+      <section className="crm-panel rounded-xl border p-5">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Primary address</h2>
         <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
           Leave these blank for a customer with no address. Address line is required as soon as you fill in any
@@ -209,7 +209,7 @@ export function CustomerForm({
         <button
           type="submit"
           disabled={pending}
-          className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="crm-primary-button rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pending ? (mode === 'create' ? 'Creating…' : 'Saving…') : mode === 'create' ? 'Create customer' : 'Save changes'}
         </button>

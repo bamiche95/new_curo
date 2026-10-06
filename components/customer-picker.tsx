@@ -24,11 +24,17 @@ const chipButtonClasses =
 export function CustomerPicker({
   initial,
   invalid,
+  onChange,
 }: {
   /** The contact's current customer (edit screen), or `null` when creating one. */
   initial: ContactOption | null;
   /** Highlights the field when the server rejected it. */
   invalid?: boolean;
+  /**
+   * Told when the customer changes, so a form can react (the quote builder loads the
+   * account's contacts and its site address). The contacts form passes nothing.
+   */
+  onChange?: (customer: ContactOption | null) => void;
 }) {
   const [selected, setSelected] = useState<ContactOption | null>(initial);
   const [term, setTerm] = useState('');
@@ -80,6 +86,7 @@ export function CustomerPicker({
     setSelected(option);
     setTerm('');
     setOpen(false);
+    onChange?.(option);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -123,6 +130,7 @@ export function CustomerPicker({
             onClick={() => {
               setSelected(null);
               setOpen(true);
+              onChange?.(null);
             }}
           >
             Change

@@ -59,8 +59,8 @@ export default async function ArchivedCustomersPage({
         </p>
       </div>
 
-      <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
+      <section className="crm-panel rounded-xl border">
+        <div className="crm-section-heading flex items-center justify-between border-b px-5 py-3">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
             Waiting for review{' '}
             <span className="font-normal text-zinc-500 dark:text-zinc-400">
@@ -100,8 +100,8 @@ export default async function ArchivedCustomersPage({
         ) : null}
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
+      <section className="crm-panel rounded-xl border">
+        <div className="crm-section-heading border-b px-5 py-3">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Recently deleted for good</h2>
         </div>
 

@@ -57,6 +57,21 @@ export function IndustryBadge({ name }: { name: string | null }) {
   );
 }
 
+/**
+ * A quote's business number (`RM3000`) as a chip, so a number reads as a number in
+ * a table of names. Monospaced on purpose: the digits line up down the column.
+ * A row without one — a legacy quote, a draft — shows a dash instead.
+ */
+export function QuoteNoBadge({ value }: { value: string | null }) {
+  if (!value) return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
+
+  return (
+    <span className="inline-flex items-center rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-xs font-medium tracking-tight text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+      {value}
+    </span>
+  );
+}
+
 const TONES = {
   neutral: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300',
   positive: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',

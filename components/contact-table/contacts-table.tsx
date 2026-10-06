@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState, useTransition } from 'react';
 import { useTable, type RowSelectionState } from '@tanstack/react-table';
+import { Plus, Trash2 } from 'lucide-react';
 
 import { CONTACT_TABLE_COLUMNS } from '@/components/contact-table/columns';
 import { ColumnFilterField, ColumnPicker } from '@/components/table/filters';
@@ -25,11 +26,11 @@ import { formatNumber } from '@/lib/format';
 import { contactName } from '@/lib/mentions';
 
 const buttonClasses =
-  'rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'crm-secondary-button inline-flex items-center justify-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40';
 const dangerButtonClasses =
-  'rounded-lg border border-red-300 px-2.5 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950';
+  'crm-danger-button inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40';
 const controlClasses =
-  'rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'crm-input-control rounded-lg border px-2 py-1.5 text-sm outline-none transition';
 
 /** Stable empty value, so "nothing is selected" never creates a new object. */
 const NO_SELECTION: RowSelectionState = {};
@@ -174,8 +175,9 @@ export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
         <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/contacts/new"
-            className="rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
+            className="crm-primary-button inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition"
           >
+            <Plus aria-hidden="true" size={15} strokeWidth={2.2} />
             New contact
           </Link>
 
@@ -194,6 +196,7 @@ export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
             }
             className={dangerButtonClasses}
           >
+            <Trash2 aria-hidden="true" size={14} />
             {isDeleting ? 'Deleting…' : 'Delete'}
           </button>
 
@@ -206,7 +209,7 @@ export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
       </div>
 
       <div
-        className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white transition dark:border-zinc-800 dark:bg-zinc-950 ${
+        className={`crm-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border transition ${
           isPending ? 'opacity-60' : ''
         }`}
       >
@@ -218,7 +221,7 @@ export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
             <input type="hidden" name="cols" value={state.cols.join(',')} />
             <input type="hidden" name="size" value={state.size} />
 
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="crm-data-table w-full border-collapse text-left text-sm">
               <thead className="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr key={headerGroup.id}>
@@ -302,7 +305,7 @@ export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
                       </Link>
                       <button
                         type="submit"
-                        className="whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                        className="crm-primary-button whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50"
                       >
                         Search
                       </button>

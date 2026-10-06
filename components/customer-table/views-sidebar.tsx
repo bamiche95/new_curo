@@ -8,15 +8,15 @@ import type { SavedViewRow } from '@/lib/data/types';
 import { deleteViewAction, makeDefaultViewAction, saveViewAction, type ViewActionState } from '@/lib/view-actions';
 
 const inputClasses =
-  'w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'crm-input-control w-full rounded-lg border px-2.5 py-1.5 text-sm outline-none transition';
 const buttonClasses =
-  'w-full rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'crm-secondary-button w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50';
 
 function itemClasses(active: boolean) {
   return `flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm transition ${
     active
-      ? 'bg-zinc-900 font-medium text-white dark:bg-zinc-100 dark:text-zinc-900'
-      : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800'
+      ? 'bg-emerald-700 font-medium text-white dark:bg-emerald-800 dark:text-white'
+      : 'text-zinc-700 hover:bg-emerald-50 dark:text-zinc-200 dark:hover:bg-emerald-950/50'
   }`;
 }
 
@@ -35,7 +35,7 @@ export function ViewsSidebar({ views, state }: { views: SavedViewRow[]; state: C
   ));
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
+    <aside className="crm-panel flex w-64 shrink-0 flex-col overflow-hidden rounded-xl border">
       <div className="shrink-0 border-b border-zinc-200 px-3 py-2.5 dark:border-zinc-800">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Views</h2>
       </div>

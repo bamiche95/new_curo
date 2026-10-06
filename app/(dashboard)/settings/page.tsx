@@ -46,6 +46,12 @@ export default async function SettingsPage() {
       href: null,
     },
     {
+      title: 'Quote catalogue',
+      description: 'The products and services a quote line is raised against, mirrored from the legacy CRM.',
+      stat: `${formatNumber(overview.products)} products · ${formatNumber(overview.services)} services`,
+      href: null,
+    },
+    {
       title: 'Users',
       description: 'Who can sign in, who is an administrator, and password resets.',
       stat: `${formatNumber(overview.users)} users · ${formatNumber(overview.admins)} administrators`,

@@ -9,7 +9,7 @@ const initialState: UserFormState = {};
 const labelClasses = 'block text-sm font-medium text-zinc-700 dark:text-zinc-300';
 const hintClasses = 'mt-1 text-xs text-zinc-500 dark:text-zinc-400';
 const inputClasses =
-  'mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'crm-input-control mt-1 w-full rounded-lg border px-3 py-2 text-sm outline-none transition';
 const errorInputClasses = 'border-red-400 dark:border-red-700';
 
 const NAME_MAX_LENGTH = 255;
@@ -75,7 +75,7 @@ export function UserForm({
         </p>
       ) : null}
 
-      <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950">
+      <section className="crm-form-section border-l-2 p-5">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Account</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
@@ -157,11 +157,11 @@ export function UserForm({
         <button
           type="submit"
           disabled={pending}
-          className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="crm-primary-button rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pending ? 'Saving…' : mode === 'create' ? 'Add user' : 'Save changes'}
         </button>
-        <button type="button" onClick={onCancel} className="text-sm text-zinc-600 underline dark:text-zinc-400">
+        <button type="button" onClick={onCancel} className="crm-secondary-button rounded-lg border px-4 py-2 text-sm font-medium transition">
           Cancel
         </button>
       </div>

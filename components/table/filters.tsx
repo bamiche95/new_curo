@@ -3,14 +3,26 @@
 import { useState } from 'react';
 
 import type { BaseColumnDef } from '@/lib/table-query';
-import type { LookupOption } from '@/lib/data/types';
 
 const controlClasses =
-  'w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'crm-input-control w-full rounded-md border px-2 py-1 text-sm outline-none transition';
 const chipClasses =
-  'inline-flex max-w-full items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700';
+  'inline-flex max-w-full items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-900 hover:bg-emerald-200 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900';
 const smallButtonClasses =
-  'rounded-md border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'crm-secondary-button rounded-md border px-2 py-1 text-xs font-medium transition';
+
+/**
+ * What a picklist filter needs from an option: an id to carry in the URL, a label
+ * to show, and — where the lookup has one — a colour dot. The customers table
+ * passes its `LookupOption`s (which count customers), the quotes table options
+ * that count quotes instead.
+ */
+export type FilterOption = {
+  id: string;
+  name: string;
+  colour?: string | null;
+  kind?: 'user' | 'group';
+};
 
 export type RangeFilter = { min?: number; max?: number };
 
@@ -93,7 +105,7 @@ function SelectFilterField({
   columnKey: string;
   label: string;
   values: string[];
-  options: LookupOption[];
+  options: FilterOption[];
   includeNone: boolean;
   noneLabel?: string;
 }) {
@@ -240,7 +252,7 @@ export function ColumnFilterField<K extends string>({
   column: BaseColumnDef<K>;
   values: string[];
   range: RangeFilter;
-  options: LookupOption[];
+  options: FilterOption[];
 }) {
   const stateKey = values.join('|');
 

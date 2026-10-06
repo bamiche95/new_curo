@@ -2,16 +2,14 @@ import type { ReactNode } from 'react';
 
 import { Pill } from '@/components/badges';
 import { daysUntil, formatDate, formatNumber } from '@/lib/format';
+import { QUOTE_TONES } from '@/lib/quote-query';
 
-/** Colours for the quote status pills. */
-export const QUOTE_TONES: Record<string, 'neutral' | 'positive' | 'warning' | 'danger'> = {
-  DRAFT: 'neutral',
-  SENT: 'warning',
-  PENDING: 'warning',
-  ACCEPTED: 'positive',
-  REJECTED: 'danger',
-  EXPIRED: 'danger',
-};
+/**
+ * The quote status colours live beside the status list itself (`lib/quote-query.ts`),
+ * so the pill, the quotes table's status filter and the data layer cannot drift
+ * apart. Re-exported here because this is where the customer page imports it from.
+ */
+export { QUOTE_TONES };
 
 /** Colours for the activity action pills. */
 export const ACTIVITY_TONES: Record<string, 'neutral' | 'positive' | 'warning' | 'danger'> = {
@@ -25,6 +23,12 @@ export const ACTIVITY_TONES: Record<string, 'neutral' | 'positive' | 'warning' |
   COMMENT_ADDED: 'neutral',
   COMMENT_DELETED: 'danger',
   QUOTE_CREATED: 'neutral',
+  // Written when a quote (and its lines) is deleted for good.
+  QUOTE_DELETED: 'danger',
+  // One summary row per save, plus a row per changed field on the quote's own trail.
+  QUOTE_UPDATED: 'warning',
+  // A quote re-pointed at another customer — written on both customers' trails.
+  QUOTE_MOVED: 'warning',
   // Contact events are written against the customer the contact belongs to.
   CONTACT_CREATED: 'positive',
   CONTACT_UPDATED: 'warning',
