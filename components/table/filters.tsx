@@ -30,6 +30,11 @@ export type RangeFilter = { min?: number; max?: number };
  * Text column filter: applied values render as chips (× removes one) and the
  * input adds another on Enter or blur. Hidden inputs carry the values into the
  * surrounding GET form, so Search applies them to the URL.
+ *
+ * Enter submits that form as well. The table's own Search button is the last cell
+ * of a filter row that scrolls horizontally, so on a laptop it starts off-screen;
+ * typing a name and pressing Enter is the only submit gesture most people try, and
+ * it used to do nothing but park the text in a chip.
  */
 function TextFilterField({
   columnKey,
@@ -81,10 +86,15 @@ function TextFilterField({
         className={controlClasses}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            add();
-          }
+          if (event.key !== 'Enter') return;
+          // Implicit submission would reload the page; go through the form instead so
+          // the surrounding `next/form` performs its client-side navigation.
+          event.preventDefault();
+          add();
+          // The draft input still carries its `name` at this point, so the typed value
+          // reaches the form even before the chip's hidden input renders. Repeated
+          // values are de-duplicated when the URL is parsed.
+          event.currentTarget.form?.requestSubmit();
         }}
         onBlur={add}
       />

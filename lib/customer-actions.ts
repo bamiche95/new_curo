@@ -15,6 +15,7 @@ import {
   updateCustomerField,
   type CustomerInput,
 } from '@/lib/data/customers';
+import { syncCrmCustomerToTransport } from '@/lib/transport/sync';
 
 /**
  * Saves one inline cell edit.
@@ -40,6 +41,11 @@ export async function updateCustomerCellAction(input: {
   const result = await updateCustomerField({ customerId, column, value });
 
   if (result.ok) {
+    // Saving the row already succeeded; a transport outage must not turn the edit
+    // into an error. The sync writes `pending` and the Jobs tab offers a retry.
+    await syncCrmCustomerToTransport(customerId).catch((error) => {
+      console.error('[customer-actions] background transport sync failed', error);
+    });
     revalidatePath('/customers');
     revalidatePath(`/customers/${customerId}`);
   }
@@ -157,6 +163,10 @@ export async function createCustomerAction(
 
   if (!result.ok) return { error: result.error, field: result.field, values };
 
+  await syncCrmCustomerToTransport(result.id).catch((error) => {
+    console.error('[customer-actions] transport sync after create failed', error);
+  });
+
   revalidatePath('/customers');
   revalidatePath('/dashboard');
 
@@ -176,6 +186,10 @@ export async function updateCustomerAction(
   const result = await updateCustomer(customerId, input);
 
   if (!result.ok) return { error: result.error, field: result.field, values };
+
+  await syncCrmCustomerToTransport(customerId).catch((error) => {
+    console.error('[customer-actions] transport sync after save failed', error);
+  });
 
   revalidatePath('/customers');
   revalidatePath('/dashboard');

@@ -11,6 +11,11 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
 import {
+  customerAccessError,
+  customerScopeOf,
+  type CustomerScope,
+} from '@/lib/customer-scope';
+import {
   editableColumn,
   type CellUpdateResult,
   type CustomerQueryState,
@@ -61,6 +66,10 @@ const CUSTOMER_COLUMNS = `
          assignee.name AS assigned_to_name,
          cu.assigned_group_id,
          ag.name AS assigned_group_name,
+         cu.transport_customer_id,
+         cu.transport_sync_status,
+         cu.transport_sync_error,
+         cu.transport_synced_at,
          cu.deleted_at,
          cu.deleted_by,
          ${DEFAULT_ADDRESS_SQL('id')}          AS address_id,
@@ -89,44 +98,55 @@ export async function getLookupOptions(): Promise<{
   industries: LookupOption[];
   owners: LookupOption[];
 }> {
-  await verifySession();
+  const user = await verifySession();
+
+  // A narrowed account's chips must count the same rows its table shows, so the scope
+  // rides on each LEFT JOIN's ON clause: a status or industry with no visible customer
+  // still comes back, with a count of zero (moving it to WHERE would drop the row).
+  const scope = customerScopeOf(user);
+  const scopeJoin = scope ? ` AND ${scope.sql}` : '';
+  const scopeParams = scope?.params ?? [];
 
   const statuses = await queryRows<LookupOption>(
     `SELECT cs.id, cs.name, cs.colour, COUNT(cu.id) AS customer_count
        FROM customer_id_statuses cs
-       LEFT JOIN customers cu ON cu.customer_id_status_id = cs.id AND cu.deleted_at IS NULL
+       LEFT JOIN customers cu ON cu.customer_id_status_id = cs.id AND cu.deleted_at IS NULL${scopeJoin}
       WHERE cs.is_active = 1
       GROUP BY cs.id, cs.name, cs.colour, cs.sort_order
-      ORDER BY cs.sort_order ASC, cs.name ASC`
+      ORDER BY cs.sort_order ASC, cs.name ASC`,
+    scopeParams
   );
 
   const industries = await queryRows<LookupOption>(
     `SELECT i.id, i.name, NULL AS colour, COUNT(cu.id) AS customer_count
        FROM industries i
-       LEFT JOIN customers cu ON cu.industry_id = i.id AND cu.deleted_at IS NULL
+       LEFT JOIN customers cu ON cu.industry_id = i.id AND cu.deleted_at IS NULL${scopeJoin}
       WHERE i.is_active = 1
       GROUP BY i.id, i.name, i.sort_order
-      ORDER BY i.sort_order ASC, i.name ASC`
+      ORDER BY i.sort_order ASC, i.name ASC`,
+    scopeParams
   );
 
   /**
    * Who a customer can be assigned to: active groups first, then people. Inactive
    * groups (Vtiger's "Delete", "Archived Contacts", …) are hidden here, but the
    * editor still shows one when a customer already points at it. Archived
-   * customers are not counted.
+   * customers are not counted, and neither are customers a narrowed account cannot
+   * see — the owner picklist quotes the same totals as the table.
    */
   const owners = await queryRows<LookupOption>(
     `SELECT g.id, g.name, NULL AS colour, COUNT(cu.id) AS customer_count, 'group' AS kind
        FROM assignment_groups g
-       LEFT JOIN customers cu ON cu.assigned_group_id = g.id AND cu.deleted_at IS NULL
+       LEFT JOIN customers cu ON cu.assigned_group_id = g.id AND cu.deleted_at IS NULL${scopeJoin}
       WHERE g.is_active = 1
       GROUP BY g.id, g.name, g.sort_order
       UNION ALL
      SELECT u.id, u.name, NULL AS colour, COUNT(cu.id) AS customer_count, 'user' AS kind
        FROM users u
-       LEFT JOIN customers cu ON cu.assigned_to = u.id AND cu.deleted_at IS NULL
+       LEFT JOIN customers cu ON cu.assigned_to = u.id AND cu.deleted_at IS NULL${scopeJoin}
       GROUP BY u.id, u.name
-      ORDER BY kind ASC, name ASC`
+      ORDER BY kind ASC, name ASC`,
+    [...scopeParams, ...scopeParams]
   );
 
   return { statuses, industries, owners };
@@ -184,7 +204,10 @@ const LOOKUP_FILTER_SQL: Record<string, string> = {
 };
 
 /** Translates the per-column filters into SQL. Values within one column are OR'd. */
-function buildCustomerWhere(state: CustomerQueryState): { where: string; params: SqlParam[] } {
+function buildCustomerWhere(
+  state: CustomerQueryState,
+  scope: CustomerScope | null = null
+): { where: string; params: SqlParam[] } {
   // Archived customers are invisible to the table (and to its total) until an
   // administrator restores them from /customers/archived.
   const clauses: string[] = ['cu.deleted_at IS NULL'];
@@ -238,14 +261,21 @@ function buildCustomerWhere(state: CustomerQueryState): { where: string; params:
     }
   }
 
+  // The reader's own scope is ANDed last, after the columns they filtered: a filter
+  // can only narrow what they were already allowed to see, never widen it.
+  if (scope) {
+    clauses.push(scope.sql);
+    params.push(...scope.params);
+  }
+
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
 /** The flexible customer table query: multi-value filters, sorting and paging. */
 export async function listCustomers(state: CustomerQueryState): Promise<PagedResult<CustomerTableRow>> {
-  await verifySession();
+  const user = await verifySession();
 
-  const { where, params } = buildCustomerWhere(state);
+  const { where, params } = buildCustomerWhere(state, customerScopeOf(user));
 
   const totalRow = await queryOne<{ total: number }>(
     `SELECT COUNT(*) AS total FROM customers cu ${where}`,
@@ -462,6 +492,11 @@ export async function updateCustomerField(input: {
   value: string;
 }): Promise<CellUpdateResult> {
   const actor = await verifySession();
+
+  // A hidden customer is untouchable, not merely invisible: a hand-made request can
+  // name an id the table never offered it.
+  const denied = await customerAccessError(actor, input.customerId);
+  if (denied) return { ok: false, error: denied };
 
   const column = editableColumn(input.column);
   const field = EDITABLE_FIELDS[input.column];
@@ -744,16 +779,31 @@ export async function archiveCustomers(
   const target = normalizeIds(ids);
   if (!target.ok) return target;
 
+  // Archive only what this account can see. Resolved with a plain read first, so the
+  // FOR UPDATE below stays on `customers` alone — a locking read would also lock the
+  // group-membership rows the scope's subquery touches.
+  const scope = customerScopeOf(actor);
+  let archiveIds = target.ids;
+  if (scope) {
+    const visible = await queryRows<{ id: string }>(
+      `SELECT cu.id FROM customers cu
+        WHERE cu.id IN (${placeholders(target.ids)}) AND ${scope.sql}`,
+      [...target.ids, ...scope.params]
+    );
+    archiveIds = visible.map((row) => row.id);
+    if (archiveIds.length === 0) return { ok: true, archived: 0 };
+  }
+
   try {
     return await withTransaction(async (connection) => {
       const rows = await queryRowsOn<CountedCustomer>(
         connection,
         `SELECT cu.id, cu.name, cu.account_no, cu.vtiger_account_id, ${CHILD_COUNT_SQL('cu.id')}
            FROM customers cu
-          WHERE cu.id IN (${placeholders(target.ids)})
+          WHERE cu.id IN (${placeholders(archiveIds)})
             AND cu.deleted_at IS NULL
           FOR UPDATE`,
-        target.ids
+        archiveIds
       );
 
       if (rows.length === 0) return { ok: true, archived: 0 };
@@ -1072,6 +1122,29 @@ export async function nextAccountNumber(): Promise<string> {
  */
 export async function createCustomer(input: CustomerInput): Promise<CustomerWriteResult> {
   const actor = await verifySession();
+
+  // A narrowed account sees the customers it owns. A new customer left unassigned
+  // would drop straight out of its own list, so the creator becomes the owner unless
+  // they deliberately picked somebody else.
+  const owner =
+    !actor.isAdmin && !actor.canViewAllCustomers && input.owner.trim() === ''
+      ? `user:${actor.id}`
+      : input.owner;
+
+  return createCustomerRecord({ ...input, owner }, actor);
+}
+
+export type CustomerRecordActor = { id: string; name: string };
+
+/**
+ * The shared create path, with the caller supplying the audit actor. Used by the
+ * CRM form (signed-in user) and by the transport bridge (system actor) so both obey
+ * the same account-number, address and activity rules.
+ */
+export async function createCustomerRecord(
+  input: CustomerInput,
+  actor: CustomerRecordActor
+): Promise<CustomerWriteResult> {
   const validated = await validateCustomerInput(input);
   if (!validated.ok) return validated;
   const value = validated.value;
@@ -1086,8 +1159,9 @@ export async function createCustomer(input: CustomerInput): Promise<CustomerWrit
       await runOn(
         connection,
         `INSERT INTO customers
-           (id, account_no, name, email, phone, customer_id_status_id, industry_id, assigned_to, assigned_group_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, account_no, name, email, phone, customer_id_status_id, industry_id, assigned_to, assigned_group_id,
+            transport_sync_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'none')`,
         [
           customerId,
           accountNo,
@@ -1260,6 +1334,10 @@ type CurrentCustomerRow = {
  */
 export async function updateCustomer(id: string, input: CustomerInput): Promise<CustomerWriteResult> {
   const actor = await verifySession();
+
+  const denied = await customerAccessError(actor, id);
+  if (denied) return { ok: false, error: denied };
+
   const validated = await validateCustomerInput(input);
   if (!validated.ok) return validated;
   const value = validated.value;
@@ -1399,7 +1477,13 @@ export async function updateCustomer(id: string, input: CustomerInput): Promise<
 const TRAIL_VISIBLE =
   "(ca.entity_type IS NULL OR ca.entity_type <> 'QUOTE' OR ca.field_name IS NULL)";
 
-/** Badge counts for the customer tabs (cheap COUNTs on customer_id). */
+/**
+ * Badge counts for the customer tabs (cheap COUNTs on customer_id).
+ *
+ * Not scoped itself: the record page resolves `getCustomer()` first, and that is where a
+ * customer outside the reader's scope becomes a 404 — so these readers are only ever
+ * reached with an id the page already allowed.
+ */
 export async function getCustomerTabCounts(
   customerId: string
 ): Promise<{ contacts: number; quotes: number; updates: number; comments: number; documents: number }> {
@@ -1456,6 +1540,9 @@ export type CustomerCommentResult = { ok: true; id: string } | { ok: false; erro
  */
 export async function addCustomerComment(input: CustomerCommentInput): Promise<CustomerCommentResult> {
   const actor = await verifySession();
+
+  const denied = await customerAccessError(actor, input.customerId);
+  if (denied) return { ok: false, error: denied };
 
   const content = input.content.trim();
   if (content === '') return { ok: false, error: 'Comment cannot be empty.', field: 'content' };
@@ -1598,6 +1685,18 @@ export async function deleteCustomerComment(
   const actor = await verifySession();
   if (!commentId) return { ok: false, error: 'Missing comment.' };
 
+  // A comment can name a customer this account cannot see. Only narrowed accounts pay
+  // for the lookup; the ownership check below still runs against the locked row.
+  if (customerScopeOf(actor)) {
+    const parent = await queryOne<{ customer_id: string }>(
+      'SELECT customer_id FROM communications WHERE id = ? LIMIT 1',
+      [commentId]
+    );
+    if (!parent) return { ok: false, error: 'That comment no longer exists.' };
+    const denied = await customerAccessError(actor, parent.customer_id);
+    if (denied) return { ok: false, error: denied };
+  }
+
   try {
     return await withTransaction(async (connection) => {
       const comment = await queryOneOn<{
@@ -1660,15 +1759,18 @@ export async function deleteCustomerComment(
 }
 
 export async function getCustomer(id: string): Promise<CustomerDetail | undefined> {
-  await verifySession();
+  const user = await verifySession();
+  // Narrowed accounts 404 here, which is what makes the detail page and every tab it
+  // renders unreachable for a customer they cannot see.
+  const scope = customerScopeOf(user);
 
   return queryOne<CustomerDetail>(
     `SELECT ${CUSTOMER_COLUMNS},
             cu.vtiger_account_id
      ${CUSTOMER_JOINS}
-      WHERE cu.id = ?
+      WHERE cu.id = ?${scope ? ` AND ${scope.sql}` : ''}
       LIMIT 1`,
-    [id]
+    [id, ...(scope?.params ?? [])]
   );
 }
 

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowUpRight, Building2, Files, Layers3, Palette, UsersRound } from 'lucide-react';
+import { ArrowUpRight, Building2, Files, Layers3, Palette, ShieldCheck, UsersRound } from 'lucide-react';
 
 import { Pill } from '@/components/badges';
 
@@ -11,6 +11,7 @@ const AREA_ICONS = {
   'Customer statuses': Palette,
   'Quote types': Files,
   Users: UsersRound,
+  'Customer access': ShieldCheck,
   'Assignment groups': Layers3,
 } as const;
 

@@ -5,6 +5,7 @@
 import 'server-only';
 
 import { verifySession } from '@/lib/auth/dal';
+import { customerScopeOf } from '@/lib/customer-scope';
 import { queryOne, queryRows } from '@/lib/db';
 import type { CommunicationListItem, LookupOption } from '@/lib/data/types';
 
@@ -23,23 +24,31 @@ export type Watchlist = {
 };
 
 export async function getDashboardStats(): Promise<DashboardStats> {
-  await verifySession();
+  const user = await verifySession();
+
+  // The dashboard is a summary of what the reader can see: every count below is taken
+  // over the same customer set the customers table would show them.
+  const scope = customerScopeOf(user);
+  const scopeSql = scope ? ` AND ${scope.sql}` : '';
+  const scopeParams = scope?.params ?? [];
 
   const row = await queryOne<{
     customers: number;
     contacts: number;
     communications: number;
     recent_communications: number;
-  }>(`SELECT (SELECT COUNT(*) FROM customers cu WHERE cu.deleted_at IS NULL) AS customers,
+  }>(`SELECT (SELECT COUNT(*) FROM customers cu WHERE cu.deleted_at IS NULL${scopeSql}) AS customers,
              (SELECT COUNT(*) FROM contacts t
                 JOIN customers cu ON cu.id = t.customer_id
-               WHERE cu.deleted_at IS NULL) AS contacts,
+               WHERE cu.deleted_at IS NULL${scopeSql}) AS contacts,
              (SELECT COUNT(*) FROM communications c
                 JOIN customers cu ON cu.id = c.customer_id
-               WHERE cu.deleted_at IS NULL) AS communications,
+               WHERE cu.deleted_at IS NULL${scopeSql}) AS communications,
              (SELECT COUNT(*) FROM communications c
                 JOIN customers cu ON cu.id = c.customer_id
-               WHERE cu.deleted_at IS NULL AND c.created_at >= NOW() - INTERVAL 30 DAY) AS recent_communications`);
+               WHERE cu.deleted_at IS NULL AND c.created_at >= NOW() - INTERVAL 30 DAY${scopeSql}) AS recent_communications`,
+    [...scopeParams, ...scopeParams, ...scopeParams, ...scopeParams]
+  );
 
   return {
     customers: Number(row?.customers ?? 0),
@@ -50,7 +59,8 @@ export async function getDashboardStats(): Promise<DashboardStats> {
 }
 
 export async function getRecentCommunications(limit = 10): Promise<CommunicationListItem[]> {
-  await verifySession();
+  const user = await verifySession();
+  const scope = customerScopeOf(user);
 
   return queryRows<CommunicationListItem>(
     `SELECT c.id,
@@ -64,27 +74,37 @@ export async function getRecentCommunications(limit = 10): Promise<Communication
        FROM communications c
        JOIN customers cu ON cu.id = c.customer_id AND cu.deleted_at IS NULL
        LEFT JOIN users u ON u.id = c.author_id
+      WHERE 1 = 1${scope ? ` AND ${scope.sql}` : ''}
       ORDER BY c.created_at DESC
       LIMIT ?`,
-    [limit]
+    [...(scope?.params ?? []), limit]
   );
 }
 
 /** Customer counts per active status, plus how many customers have none set. */
 export async function getStatusBreakdown(): Promise<{ statuses: LookupOption[]; unassigned: number }> {
-  await verifySession();
+  const user = await verifySession();
+
+  // The scope rides on the JOIN's ON clause, so the dashboard's breakdown and its
+  // "no status" count are taken over the same rows the statuses are counted from.
+  const scope = customerScopeOf(user);
+  const scopeJoin = scope ? ` AND ${scope.sql}` : '';
+  const scopeParams = scope?.params ?? [];
 
   const statuses = await queryRows<LookupOption>(
     `SELECT cs.id, cs.name, cs.colour, COUNT(cu.id) AS customer_count
        FROM customer_id_statuses cs
-       JOIN customers cu ON cu.customer_id_status_id = cs.id AND cu.deleted_at IS NULL
+       JOIN customers cu ON cu.customer_id_status_id = cs.id AND cu.deleted_at IS NULL${scopeJoin}
       WHERE cs.is_active = 1
       GROUP BY cs.id, cs.name, cs.colour, cs.sort_order
-      ORDER BY cs.sort_order ASC`
+      ORDER BY cs.sort_order ASC`,
+    scopeParams
   );
 
   const unassignedRow = await queryOne<{ total: number }>(
-    'SELECT COUNT(*) AS total FROM customers WHERE customer_id_status_id IS NULL AND deleted_at IS NULL'
+    `SELECT COUNT(*) AS total FROM customers${scope ? ' cu' : ''}
+      WHERE customer_id_status_id IS NULL AND deleted_at IS NULL${scope ? ` AND ${scope.sql}` : ''}`,
+    scopeParams
   );
 
   return { statuses, unassigned: Number(unassignedRow?.total ?? 0) };
@@ -92,17 +112,19 @@ export async function getStatusBreakdown(): Promise<{ statuses: LookupOption[]; 
 
 /** Top industries by customer count. */
 export async function getTopIndustries(limit = 8): Promise<LookupOption[]> {
-  await verifySession();
+  const user = await verifySession();
+  const scope = customerScopeOf(user);
+  const scopeJoin = scope ? ` AND ${scope.sql}` : '';
 
   return queryRows<LookupOption>(
     `SELECT i.id, i.name, NULL AS colour, COUNT(cu.id) AS customer_count
        FROM industries i
-       JOIN customers cu ON cu.industry_id = i.id AND cu.deleted_at IS NULL
+       JOIN customers cu ON cu.industry_id = i.id AND cu.deleted_at IS NULL${scopeJoin}
       WHERE i.is_active = 1
       GROUP BY i.id, i.name
       ORDER BY customer_count DESC, i.name ASC
       LIMIT ?`,
-    [limit]
+    [...(scope?.params ?? []), limit]
   );
 }
 
@@ -111,7 +133,13 @@ export async function getTopIndustries(limit = 8): Promise<LookupOption[]> {
  * Expiry uses the documents.document_expiry_date index.
  */
 export async function getWatchlist(): Promise<Watchlist> {
-  await verifySession();
+  const user = await verifySession();
+
+  // Expiry uses the documents.document_expiry_date index. Every counter follows the
+  // reader's customer scope, so the watchlist agrees with the records behind it.
+  const scope = customerScopeOf(user);
+  const scopeSql = scope ? ` AND ${scope.sql}` : '';
+  const scopeParams = scope?.params ?? [];
 
   const row = await queryOne<{
     expiring: number;
@@ -121,21 +149,23 @@ export async function getWatchlist(): Promise<Watchlist> {
   }>(`SELECT
         (SELECT COUNT(*) FROM documents d
            JOIN customers cu ON cu.id = d.customer_id
-          WHERE cu.deleted_at IS NULL
+          WHERE cu.deleted_at IS NULL${scopeSql}
             AND d.document_expiry_date IS NOT NULL
             AND d.document_expiry_date >= CURDATE()
             AND d.document_expiry_date <= CURDATE() + INTERVAL 30 DAY) AS expiring,
         (SELECT COUNT(*) FROM documents d
            JOIN customers cu ON cu.id = d.customer_id
-          WHERE cu.deleted_at IS NULL
+          WHERE cu.deleted_at IS NULL${scopeSql}
             AND d.document_expiry_date IS NOT NULL
             AND d.document_expiry_date < CURDATE()) AS expired,
         (SELECT COUNT(*) FROM quotes q
            JOIN customers cu ON cu.id = q.customer_id
-          WHERE cu.deleted_at IS NULL AND q.delete_requested_at IS NULL
+          WHERE cu.deleted_at IS NULL AND q.delete_requested_at IS NULL${scopeSql}
             AND q.status IN ('DRAFT', 'SENT', 'PENDING')) AS open_quotes,
-        (SELECT COUNT(*) FROM customers
-          WHERE customer_id_status_id IS NULL AND deleted_at IS NULL) AS no_status`);
+        (SELECT COUNT(*) FROM customers${scope ? ' cu' : ''}
+          WHERE customer_id_status_id IS NULL AND deleted_at IS NULL${scopeSql}) AS no_status`,
+    [...scopeParams, ...scopeParams, ...scopeParams, ...scopeParams]
+  );
 
   return {
     documentsExpiringSoon: Number(row?.expiring ?? 0),

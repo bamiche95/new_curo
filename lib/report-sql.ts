@@ -29,15 +29,18 @@
  */
 
 import {
+  REPORT_MODULES,
   ROW_COUNT_KEY,
   ROW_COUNT_LABEL,
   fieldInReport,
   reportJoins,
+  reportLink,
   type AggregateFn,
   type ReportField,
   type ReportFieldSet,
   type ReportFieldType,
   type ReportJoin,
+  type ReportSourceKey,
 } from '@/lib/report-fields';
 import {
   isGrouped,
@@ -50,6 +53,13 @@ import {
 
 /** Values a report ever binds: ids, text, numbers and ISO dates. */
 export type ReportSqlParam = string | number | null;
+
+/**
+ * A customer-visibility predicate the report must honour, as SQL and its bound values.
+ * It mirrors `CustomerScope` in `lib/customer-scope.ts`; it is declared here so this
+ * module keeps its promise of importing nothing that reads the request.
+ */
+export type ReportCustomerScope = { sql: string; params: string[] };
 
 /** One column of the result — what a header, a cell and a CSV field all read. */
 export type ReportColumn = {
@@ -264,6 +274,37 @@ function fromClause(joins: ReportJoin[], state: ReportQueryState): string {
   return lines.join('\n    ');
 }
 
+/**
+ * Guarantees the customer alias a visibility scope is written against is in the report.
+ *
+ * A narrowed account's report must be filtered by the same customer visibility as the
+ * tables, and that predicate names `cu`. A contacts or quotes report can be built without
+ * its customer module, so one is added here — `first`, because a contact has exactly one
+ * customer and so does a quote — carrying no exclusions or support joins of its own: the
+ * scope is the only thing this join is for. The report's columns are unchanged, because
+ * the synthetic join is not one of the report's sources, so no customer field becomes
+ * selectable through it.
+ */
+function withCustomerJoin(
+  joins: [ReportJoin, ...ReportJoin[]],
+  base: ReportSourceKey
+): { joins: [ReportJoin, ...ReportJoin[]]; scoped: boolean } {
+  if (joins.some((join) => join.def.alias === REPORT_MODULES.customers.alias)) {
+    return { joins, scoped: true };
+  }
+
+  const link = reportLink(base, 'customers');
+  if (!link) return { joins, scoped: false };
+
+  const customer: ReportJoin = {
+    def: { ...REPORT_MODULES.customers, support: [], hidden: [] },
+    link,
+    mode: 'first',
+  };
+
+  return { joins: [joins[0], customer, ...joins.slice(1)], scoped: true };
+}
+
 /* ------------------------------------------------------------------- columns */
 
 /** The registry field behind a key, or `undefined` when the report cannot reach it. */
@@ -379,9 +420,12 @@ function selectExpression(state: ReportQueryState, column: ReportColumn): string
  * row being grouped (`ONLY_FULL_GROUP_BY`), so measuring a customer's contact count by
  * town can only work this way.
  */
-export function buildReport(state: ReportQueryState, options: { isAdmin: boolean }): BuiltReport {
+export function buildReport(
+  state: ReportQueryState,
+  options: { isAdmin: boolean; scope?: ReportCustomerScope | null }
+): BuiltReport {
   const safe = restrictReportState(state, options.isAdmin);
-  const joins = reportJoins(safe);
+  const { joins, scoped } = withCustomerJoin(reportJoins(safe), safe.base);
   const { columns, groupCount, bands } = columnsAndGroups(safe);
 
   const clauses = joins.flatMap((join) => outerHidden(join, safe));
@@ -403,6 +447,20 @@ export function buildReport(state: ReportQueryState, options: { isAdmin: boolean
     clauses.push(...filterClauses);
   } else if (filterClauses.length > 1) {
     clauses.push(`(${filterClauses.join(' OR ')})`);
+  }
+
+  // The reader's customer visibility is never part of the OR group: like the exclusions
+  // above, it is what the report *is*, not something it asks for, so it is ANDed last.
+  const scope = options.scope ?? null;
+  if (scope) {
+    if (scoped) {
+      clauses.push(scope.sql);
+      params.push(...scope.params);
+    } else {
+      // A restriction that cannot be expressed (no customer in reach) hides every row
+      // rather than showing it. No module a narrowed account may report on reaches this.
+      clauses.push('1 = 0');
+    }
   }
 
   const fromSql = fromClause(joins, safe);

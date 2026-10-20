@@ -38,6 +38,35 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 - Brute force protection: 5 failed attempts lock an account for 15 minutes
   (`failed_attempts` / `locked_until`).
 
+### Transport bridge (RECMAN)
+
+A live CRM customer is paired with a RECMAN transport customer through
+`transport_app.crm_customer_links` (`company_id = 1`). The CRM only stores the
+pairing state (`transport_customer_id`, `transport_sync_status`,
+`transport_sync_error`, `transport_synced_at`); it never writes into the
+transport schema.
+
+1. Apply the CRM migration: `npm run db:migrate-transport-bridge`.
+2. Apply the transport migration from `D:\transport-app`:
+   `node scratch/run_crm_bridge_migration.js`.
+3. Set `TRANSPORT_API_URL` and `TRANSPORT_BRIDGE_SECRET` in this app's `.env`.
+   The transport app needs the same secret as `TRANSPORT_BRIDGE_SECRET` plus
+   `CRM_BRIDGE_URL`.
+4. Run transport on `:3000` and the CRM on `:3001` during local development.
+
+A customer is provisioned automatically when its status is marked
+`syncs_to_transport` (the `Customer` status is seeded with that flag). Exact
+name + normalised postcode links an existing transport customer; name-only or
+duplicate matches produce `needs_review` with ranked candidates on the
+customer's **Jobs** tab. Transport failures leave the CRM save intact and show
+a retry on that tab.
+
+Job requests are raised from the Jobs tab, stored in `transport_app.job_requests`
+with the CRM-generated `request_id` as the idempotency key, and approved or
+rejected by an administrator on the transport app's `/job-requests` page.
+Approval creates the real `jobs` row and records the request's
+`transport_job_id`.
+
 ### Customer data table
 
 `/customers` is a flexible, server-driven data table built on **TanStack Table v9** (headless, so the
@@ -503,10 +532,11 @@ Component, and there is no chart library in the dependency list.
 | `/quotes/[id]/edit` | Edit the quote with the same builder the create screen uses, opened on the stored row and its line items; saving keeps the `quote_no`, writes what changed to the quote's own Updates tab, and lands back on the record |
 | `/quotes/[id]/print` | The quote as a printable document, in its own chrome-free `(print)` layout — the reprint of exactly what was sent, with print/save-as-PDF through the browser. A quote marked for deletion 404s except for an administrator previewing it from `/quotes/to-be-deleted` (`?preview=1`) |
 | `/quotes/to-be-deleted` | **Administrators only**: review the quotes marked for deletion — delete them permanently or refuse the request — and see the most recent permanent deletions |
-| `/settings` | Settings hub: a styled card per area of reference data — Industries, **Customer statuses** and **Users** (administrators only) are live, Quote types, Quote catalogue and Assignment groups are badged **Coming soon** until their pages exist |
+| `/settings` | Settings hub: a styled card per area of reference data — Industries, **Customer statuses** and **Users** (administrators only) are live, **Customer access** (administrators only) sits with them, and Quote types, Quote catalogue and Assignment groups are badged **Coming soon** until their pages exist |
 | `/settings/industries` | The industry picklist: sort order, active flag, and how many live customers hold each value. Anyone can add one; only an administrator can change, switch off or remove one |
 | `/settings/customer-statuses` | The customer status picklist: code, name, the badge colour, sort order and how many live customers hold each value. Anyone can add one (colour included); only an administrator can change, switch off or remove one |
 | `/settings/users` | **Administrators only**: the accounts that can sign in, with add / edit / delete in modals, temporary passwords, the admin flag, lockouts and who last signed in |
+| `/settings/access` | **Administrators only**: one switch per account between **All customers** and **Own + groups**, what that account would see today (its own, its groups' and the unassigned customers), its groups, and the trail of changes — see [Customer access](#customer-access) |
 | `/account/password` | Change your own password (forced prompt after an admin reset) |
 | `/reports` | The report builder: what a row is, which columns, which filters, grouping and totals, saved reports, CSV download and a link to the printable page — see [Reports](#reports) |
 | `/reports/print` | A report as a printable page, in the chrome-free `(print)` layout, with the filters written out and Print/save-as-PDF through the browser |
@@ -557,6 +587,44 @@ never deletes a customer (`customers.assigned_to` is `ON DELETE SET NULL`) and n
 trail (the actor links are nulled): only their saved views, comment tags and group memberships cascade away — the
 confirmation lists exactly that, from the same counts the row already carries.
 
+### Customer access
+
+The CRM is **open by default**: every signed-in account sees every customer, contact and quote, whoever owns or
+created it. That default is a real stored value — `users.can_view_all_customers = 1`, the value every account starts
+with, added by `npm run db:migrate-visibility` (`scripts/sql/009_customer_visibility.sql`). The migration changes no
+row: it is an opt-out, so an untouched database behaves exactly as it did before.
+
+`/settings/access` is the one screen that narrows an account, and it is **administrators only**: `verifyAdminPage()`
+404s everyone else, and the Server Action behind the switch re-checks `isAdmin`, because a 404 cannot stop a POST.
+Each account gets one switch — **All customers** or **Own + groups** — beside what it would see *today* ("N of M"),
+counted with the predicate the tables actually use (`restrictedCustomerSql`, so the number cannot drift from the
+list), plus how many of those N are its own, how many arrive through its assignment groups and which groups those
+are. An account with nothing in view says so. Administrators are refused rather than offered a switch that would do
+nothing: their scope is always "all", whatever the column says. Every change is written to `user_access_changes` in
+the same transaction as the update, so it can never go on record without happening or happen without a record, and
+the page lists the most recent ones.
+
+"Own + groups" means `assigned_to = me` **or** a customer assigned to one of my `assignment_group_members` groups
+**or** an unassigned customer (`assigned_to` and `assigned_group_id` both NULL) — nobody else owns those, which is
+what "assigned to another individual or group" excludes. A customer a restricted account creates is assigned to
+them by default, so it stays in view.
+
+**One module, not a habit.** `lib/customer-scope.ts` is the only place the switch becomes SQL: `customerScopeOf(user)`
+returns `null` for anyone who sees everything, so an unrestricted statement is byte-for-byte what it was before this
+feature existed — no join, no predicate, no parameters — and `{ sql, params }` otherwise. The customers table and its
+chips, the owner/status pickers, the detail page, the dashboard, contacts, quotes (lists, records, print pages), the
+CSV export and the report builder all fold that clause into the query they already had, so no two surfaces can
+disagree about what a person sees. Reports force their 1:1 `customers` join whenever a scope is present, so the
+clause always has an alias to hang from; an unscoped report assembles exactly the SQL it assembled before. Contacts
+and quotes follow their customer, so a hidden customer cannot be reached sideways: a deep link, a quote URL or a
+print page 404s rather than showing a record it should not.
+
+**Reads and writes.** Write paths call `customerAccessError(user, id)` before touching a row, so a scoped account
+cannot edit, comment on, archive or quote a customer outside its scope even when a Server Action names the id
+directly. The scope is read from the `users` row on each request (`getCurrentUser()`, not the JWT), so a change
+applies on that account's next page load — no sign-out, no token to wait out. It is invisible to the account
+itself: the customers table still shows a count of *its* rows, and nothing in the UI says a restriction exists.
+
 ### Customer data model
 
 | Table | Purpose |
@@ -577,6 +645,7 @@ confirmation lists exactly that, from the same counts the row already carries.
 | `assignment_group_members` | Which users belong to a group (`source` = `VTIGER`/`MANUAL`) |
 | `customer_deletion_log` | Archive / restore / permanent-delete trail (`ARCHIVED`, `RESTORED`, `PURGED`) with the child counts — no FKs, so it outlives the customer and the actor |
 | `quote_deletion_log` | Quote mark / refusal / permanent-delete trail (`REQUESTED`, `REQUEST_DENIED`, `DELETED`) with a snapshot of the quote, its customer and its line count — no FKs, so a `DELETED` row outlives the quote and the actor |
+| `user_access_changes` | Customer-visibility trail: who changed whose scope, from `all` to `restricted` or back, and when. Written in the same transaction as the `users` update and never edited; the account name is joined live, the actor name is snapshotted — see [Customer access](#customer-access) |
 
 `customers` gained two nullable columns so each customer holds **one status and one industry**:
 `customer_id_status_id` → `customer_id_statuses` and `industry_id` → `industries`. Ownership is two more
@@ -641,6 +710,7 @@ be served through an authenticated route — never from `public/`.
 | `npm run db:migrate-quote-builder` | Idempotently add what the quote builder stores — `quote_types.layout`, `quote_items.columns` and `quotes.document_heading` / `greeting` / `site_address` (reads `scripts/sql/005_quote_builder.sql`) |
 | `npm run db:migrate-quote-deletion` | Idempotently add quote deletion — `quotes.delete_requested_at` / `delete_requested_by` (with their index and foreign key) and `quote_deletion_log` (reads `scripts/sql/006_quote_deletion.sql`) |
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
+| `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
 | `npm run db:backfill-vtiger` | Fill status/industry/addresses/assignment/admins from Vtiger (`--status`, `--industry`, `--addresses`, `--assignment`, `--admins`, `--dry-run`). Re-runnable, and the repair tool to run after `node migration_plan.js` recreates customers |
 

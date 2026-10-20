@@ -105,8 +105,15 @@ export function createTableQuery<K extends string>(config: {
   columns: BaseColumnDef<K>[];
   defaultSort: K;
   basePath: string;
+  /**
+   * Top-level URL params that stand for a column filter, e.g. `{ status: 'status' }`
+   * makes `?status=<id>` behave exactly like `?f.status=<id>`. The dashboard's
+   * charts link this way, so without the alias a drill-down was parsed as "no
+   * filters at all" and showed every row instead of the clicked segment.
+   */
+  aliases?: Record<string, K>;
 }): TableQuery<K> {
-  const { columns, defaultSort, basePath } = config;
+  const { columns, defaultSort, basePath, aliases = {} } = config;
 
   const defaultColumns = columns.filter((column) => column.defaultVisible).map((column) => column.key);
   const columnKeys = new Set<string>(columns.map((column) => column.key));
@@ -116,6 +123,8 @@ export function createTableQuery<K extends string>(config: {
   const editableColumns = new Map<string, BaseColumnDef<K>>(
     columns.filter((column) => column.edit).map((column) => [column.key, column])
   );
+  /** `[param, columnKey]`, resolved once so `parse` and `isPristine` cannot disagree. */
+  const aliasEntries = Object.entries(aliases);
 
   function isColumnKey(value: string): value is K {
     return columnKeys.has(value);
@@ -159,6 +168,17 @@ export function createTableQuery<K extends string>(config: {
         if (!Number.isFinite(parsed)) continue;
         ranges[key] = { ...ranges[key], [bound]: parsed };
       }
+    }
+
+    // Aliases (`?status=<id>`, `?industry=<id>`) fold into the same column filters as
+    // `f.<key>`. Values inside one column are OR'd, so an alias and an explicit
+    // filter simply combine; a repeated value is stored once.
+    for (const [param, key] of aliasEntries) {
+      const values = toArray(params[param])
+        .map((value) => value.trim())
+        .filter((value) => value !== '');
+      if (values.length === 0) continue;
+      filters[key] = Array.from(new Set([...(filters[key] ?? []), ...values]));
     }
 
     const sortParam = toArray(params.sort)[0] ?? '';
@@ -222,7 +242,15 @@ export function createTableQuery<K extends string>(config: {
     const hasFilters = Object.keys(params).some(
       (key) => key.startsWith(FILTER_PREFIX) || key.startsWith(RANGE_PREFIX)
     );
-    return !hasFilters && ['sort', 'dir', 'cols'].every((key) => params[key] === undefined);
+    // An alias param is state too. Counting `?status=<id>` as pristine let a user's
+    // default view re-scope a drill-down landing, so the chart they clicked and the
+    // rows they got had nothing to do with each other.
+    const hasAlias = aliasEntries.some(([param]) => params[param] !== undefined);
+    return (
+      !hasFilters &&
+      !hasAlias &&
+      ['sort', 'dir', 'cols'].every((key) => params[key] === undefined)
+    );
   }
 
   function activeFilterCount(state: BaseQueryState<K>): number {

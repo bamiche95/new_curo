@@ -9,11 +9,17 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-import { safeRedirectPath, sessionCookieName, verifySessionToken } from '@/lib/auth/session';
+import {
+  STALE_SESSION_CLEAR_PATH,
+  safeRedirectPath,
+  sessionCookieName,
+  verifySessionToken,
+} from '@/lib/auth/session';
 
 /** Route prefixes reachable without a session. */
 const PUBLIC_PAGE_PREFIXES = ['/login'];
-const PUBLIC_API_PREFIXES = ['/api/auth/login'];
+// Clearing a stale cookie has to work precisely when the session is *not* valid.
+const PUBLIC_API_PREFIXES = ['/api/auth/login', '/api/internal', STALE_SESSION_CLEAR_PATH];
 
 function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

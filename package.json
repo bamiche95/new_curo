@@ -16,6 +16,8 @@
     "db:migrate-quote-builder": "node scripts/migrate-quote-builder.mjs",
     "db:migrate-quote-deletion": "node scripts/migrate-quote-deletion.mjs",
     "db:migrate-reports": "node scripts/migrate-saved-reports.mjs",
+    "db:migrate-transport-bridge": "node scripts/migrate-transport-bridge.mjs",
+    "db:migrate-visibility": "node scripts/migrate-customer-visibility.mjs",
     "db:backfill-vtiger": "node scripts/backfill-from-vtiger.mjs",
     "db:backfill-catalogue": "node scripts/backfill-catalogue-from-vtiger.mjs"
   },

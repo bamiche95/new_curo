@@ -200,6 +200,22 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* The filter row's own Search button is the last cell of a table that scrolls
+              horizontally, so on a laptop it starts off-screen. These two are always
+              visible; the `form` attribute reaches the form by id. */}
+          <Link href={clearHref} className={buttonClasses}>
+            <X aria-hidden="true" size={14} />
+            Clear
+          </Link>
+          <button
+            type="submit"
+            form="customer-filters"
+            className="crm-primary-button inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Search aria-hidden="true" size={14} />
+            Search
+          </button>
+
           {archiveError ? (
             <span
               role="alert"
@@ -247,7 +263,7 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
         }`}
       >
         <div className="min-h-0 flex-1 overflow-auto">
-          <Form action="/customers" scroll={false}>
+          <Form id="customer-filters" action="/customers" scroll={false}>
             {/* Sort, columns, page size and the active view survive a search. */}
             <input type="hidden" name="sort" value={state.sort} />
             <input type="hidden" name="dir" value={state.dir} />

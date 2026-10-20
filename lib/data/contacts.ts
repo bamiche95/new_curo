@@ -15,6 +15,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
 import type { ContactQueryState } from '@/lib/contact-query';
+import { customerScopeOf, type CustomerScope } from '@/lib/customer-scope';
 import {
   queryOne,
   queryOneOn,
@@ -65,6 +66,26 @@ function normalizeIds(ids: string[]): { ok: true; ids: string[] } | { ok: false;
 }
 
 /**
+ * Narrows a batch of contact ids to those whose customer this account may see. One
+ * plain read, so the locking delete below stays on `contacts` alone — a locking read
+ * would also lock the group-membership rows the scope's subquery touches.
+ */
+async function visibleContactIds(actor: AuthUser, ids: string[]): Promise<string[]> {
+  const scope = customerScopeOf(actor);
+  if (!scope) return ids;
+
+  const rows = await queryRows<{ id: string }>(
+    `SELECT t.id
+       FROM contacts t
+       JOIN customers cu ON cu.id = t.customer_id
+      WHERE t.id IN (${placeholders(ids)}) AND ${scope.sql}`,
+    [...ids, ...scope.params]
+  );
+
+  return rows.map((row) => row.id);
+}
+
+/**
  * Text columns and the SQL they match on. `name` is the displayed contact name, so
  * it spans both name columns; `account`/`account_no` come from the joined customer.
  */
@@ -94,9 +115,13 @@ const SORT_SQL: Record<string, string> = {
 };
 
 /** Translates the per-column filters into SQL. Values within one column are OR'd. */
-function buildContactWhere(state: ContactQueryState): { where: string; params: SqlParam[] } {
+function buildContactWhere(
+  state: ContactQueryState,
+  scope: CustomerScope | null = null
+): { where: string; params: SqlParam[] } {
   // A contact of an archived customer is hidden with its customer, until an
-  // administrator restores it from /customers/archived.
+  // administrator restores it from /customers/archived. Contacts of a customer the
+  // reader cannot see follow that customer too.
   const clauses: string[] = ['cu.deleted_at IS NULL'];
   const params: SqlParam[] = [];
 
@@ -121,14 +146,19 @@ function buildContactWhere(state: ContactQueryState): { where: string; params: S
     }
   }
 
+  if (scope) {
+    clauses.push(scope.sql);
+    params.push(...scope.params);
+  }
+
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
 /** The flexible contacts table query: multi-value filters, sorting and paging. */
 export async function listContacts(state: ContactQueryState): Promise<PagedResult<ContactTableRow>> {
-  await verifySession();
+  const user = await verifySession();
 
-  const { where, params } = buildContactWhere(state);
+  const { where, params } = buildContactWhere(state, customerScopeOf(user));
 
   const totalRow = await queryOne<{ total: number }>(
     `SELECT COUNT(*) AS total ${CONTACT_JOINS} ${where}`,
@@ -155,14 +185,15 @@ export async function listContacts(state: ContactQueryState): Promise<PagedResul
 
 /** One contact, with the customer it is attached to. */
 export async function getContact(contactId: string): Promise<ContactDetail | null> {
-  await verifySession();
+  const user = await verifySession();
+  const scope = customerScopeOf(user);
 
   const row = await queryOne<ContactDetail>(
     `SELECT ${CONTACT_SELECT}
      ${CONTACT_JOINS}
-      WHERE t.id = ?
+      WHERE t.id = ?${scope ? ` AND ${scope.sql}` : ''}
       LIMIT 1`,
-    [contactId]
+    [contactId, ...(scope?.params ?? [])]
   );
 
   return row ?? null;
@@ -170,14 +201,15 @@ export async function getContact(contactId: string): Promise<ContactDetail | nul
 
 /** The customer behind an id, for the attach picker's initial value. */
 export async function getCustomerOption(customerId: string): Promise<ContactOption | null> {
-  await verifySession();
+  const user = await verifySession();
+  const scope = customerScopeOf(user);
 
   const row = await queryOne<ContactOption>(
-    `SELECT id, name, account_no
-       FROM customers
-      WHERE id = ? AND deleted_at IS NULL
+    `SELECT cu.id, cu.name, cu.account_no
+       FROM customers cu
+      WHERE cu.id = ? AND cu.deleted_at IS NULL${scope ? ` AND ${scope.sql}` : ''}
       LIMIT 1`,
-    [customerId]
+    [customerId, ...(scope?.params ?? [])]
   );
 
   return row ?? null;
@@ -192,29 +224,35 @@ export async function getCustomerOption(customerId: string): Promise<ContactOpti
  * something to click.
  */
 export async function searchCustomers(term: string, limit = 20): Promise<ContactOption[]> {
-  await verifySession();
+  const user = await verifySession();
+
+  // The picker offers only customers the reader could then open, so a narrowed account
+  // can never attach a contact to an account it is not allowed to see.
+  const scope = customerScopeOf(user);
+  const scopeSql = scope ? ` AND ${scope.sql}` : '';
+  const scopeParams = scope?.params ?? [];
 
   const trimmed = term.trim();
 
   if (trimmed === '') {
     return queryRows<ContactOption>(
-      `SELECT id, name, account_no
-         FROM customers
-        WHERE deleted_at IS NULL
-        ORDER BY name ASC
+      `SELECT cu.id, cu.name, cu.account_no
+         FROM customers cu
+        WHERE cu.deleted_at IS NULL${scopeSql}
+        ORDER BY cu.name ASC
         LIMIT ?`,
-      [limit]
+      [...scopeParams, limit]
     );
   }
 
   const like = likeTerm(trimmed);
   return queryRows<ContactOption>(
-    `SELECT id, name, account_no
-       FROM customers
-      WHERE deleted_at IS NULL AND (name LIKE ? OR account_no LIKE ?)
-      ORDER BY name ASC
+    `SELECT cu.id, cu.name, cu.account_no
+       FROM customers cu
+      WHERE cu.deleted_at IS NULL AND (cu.name LIKE ? OR cu.account_no LIKE ?)${scopeSql}
+      ORDER BY cu.name ASC
       LIMIT ?`,
-    [like, like, limit]
+    [like, like, ...scopeParams, limit]
   );
 }
 
@@ -260,7 +298,8 @@ type NormalisedContact = {
 
 /** Shape checks plus the existence check for the attached customer. */
 async function validateContactInput(
-  input: ContactInput
+  input: ContactInput,
+  scope: CustomerScope | null = null
 ): Promise<{ ok: true; value: NormalisedContact } | { ok: false; error: string; field?: string }> {
   const customerId = input.customerId.trim();
   if (customerId === '') {
@@ -292,8 +331,11 @@ async function validateContactInput(
   // Archived customers are invisible to the picklists, so a stale id must not attach
   // a contact to one.
   const customer = await queryOne<{ id: string; name: string }>(
-    'SELECT id, name FROM customers WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-    [customerId]
+    `SELECT cu.id, cu.name
+       FROM customers cu
+      WHERE cu.id = ? AND cu.deleted_at IS NULL${scope ? ` AND ${scope.sql}` : ''}
+      LIMIT 1`,
+    [customerId, ...(scope?.params ?? [])]
   );
   if (!customer) {
     return {
@@ -370,7 +412,7 @@ async function logFieldChangeOn(
  */
 export async function createContact(input: ContactInput): Promise<ContactWriteResult> {
   const actor = await verifySession();
-  const validated = await validateContactInput(input);
+  const validated = await validateContactInput(input, customerScopeOf(actor));
   if (!validated.ok) return validated;
   const value = validated.value;
 
@@ -421,7 +463,12 @@ type CurrentContact = {
  */
 export async function updateContact(contactId: string, input: ContactInput): Promise<ContactWriteResult> {
   const actor = await verifySession();
-  const validated = await validateContactInput(input);
+
+  // Both ends matter: the contact's present customer and the one the picker chose. A
+  // narrowed account can neither edit nor hand over a contact it cannot see, and cannot
+  // park one on a customer it cannot see.
+  const scope = customerScopeOf(actor);
+  const validated = await validateContactInput(input, scope);
   if (!validated.ok) return validated;
   const value = validated.value;
 
@@ -432,9 +479,9 @@ export async function updateContact(contactId: string, input: ContactInput): Pro
         `SELECT t.customer_id, cu.name AS customer_name, t.first_name, t.last_name, t.email, t.phone
            FROM contacts t
            JOIN customers cu ON cu.id = t.customer_id
-          WHERE t.id = ?
+          WHERE t.id = ?${scope ? ` AND ${scope.sql}` : ''}
           LIMIT 1`,
-        [contactId]
+        [contactId, ...(scope?.params ?? [])]
       );
       if (!current) return { ok: false as const, error: 'That contact no longer exists.' };
 
@@ -571,9 +618,12 @@ export async function deleteContact(
 ): Promise<{ ok: true; customerId: string } | { ok: false; error: string }> {
   const actor = await verifySession();
 
+  const [visible] = await visibleContactIds(actor, [contactId]);
+  if (!visible) return { ok: false, error: 'That contact no longer exists.' };
+
   try {
     return await withTransaction(async (connection) => {
-      const [deleted] = await deleteContactsOn(connection, actor, [contactId]);
+      const [deleted] = await deleteContactsOn(connection, actor, [visible]);
       if (!deleted) return { ok: false as const, error: 'That contact no longer exists.' };
 
       return { ok: true as const, customerId: deleted.customer_id };
@@ -598,9 +648,12 @@ export async function deleteContacts(
   const target = normalizeIds(ids);
   if (!target.ok) return target;
 
+  const visible = await visibleContactIds(actor, target.ids);
+  if (visible.length === 0) return { ok: true, deleted: 0, customerIds: [] };
+
   try {
     return await withTransaction(async (connection) => {
-      const deleted = await deleteContactsOn(connection, actor, target.ids);
+      const deleted = await deleteContactsOn(connection, actor, visible);
 
       return {
         ok: true as const,

@@ -64,6 +64,10 @@ export type CustomerDetail = {
   assigned_to_name: string | null;
   assigned_group_id: string | null;
   assigned_group_name: string | null;
+  transport_customer_id: number | null;
+  transport_sync_status: 'none' | 'pending' | 'linked' | 'error' | 'needs_review';
+  transport_sync_error: string | null;
+  transport_synced_at: Date | null;
   /** Set while the customer is archived (soft deleted) and pending a decision. */
   deleted_at: Date | null;
   deleted_by: string | null;
@@ -643,5 +647,38 @@ export type QuoteEditData = {
   /** The stored amount as typed; empty when the quote carries none. */
   amount: string;
   lines: QuoteLineValues[];
+};
+
+/**
+ * One account on `/settings/access`: what it may see today, and the two halves of a
+ * narrowed view (the customers assigned to it, and those assigned to its groups).
+ *
+ * `visible_customers` is computed live from the same predicate the tables use, so the
+ * screen can promise exactly the number of customers that account would find — not an
+ * estimate from a stored tally that could drift.
+ */
+export type AccessRow = {
+  id: string;
+  name: string;
+  email: string;
+  is_admin: number;
+  can_view_all_customers: number;
+  /** How many active customers this account would see right now. */
+  visible_customers: number;
+  /** Customers assigned to this account personally. */
+  own_customers: number;
+  /** Named groups it belongs to, and how many assignments those groups carry. */
+  group_names: string[];
+  group_customers: number;
+};
+
+/** One administrator's change of an account's scope, newest first. */
+export type AccessChangeRow = {
+  id: string;
+  user_name: string;
+  actor_name: string | null;
+  previous_scope: 'all' | 'restricted';
+  next_scope: 'all' | 'restricted';
+  changed_at: Date;
 };
 

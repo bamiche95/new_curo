@@ -16,6 +16,7 @@ import type { PoolConnection } from 'mysql2/promise';
 import { v4 as uuidv4 } from 'uuid';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
+import { customerScopeOf, type CustomerScope } from '@/lib/customer-scope';
 import {
   queryOne,
   queryOneOn,
@@ -155,10 +156,14 @@ const SORT_SQL: Record<string, string> = {
 };
 
 /** Translates the per-column filters into SQL. Values within one column are OR'd. */
-function buildQuoteWhere(state: QuoteQueryState): { where: string; params: SqlParam[] } {
+function buildQuoteWhere(
+  state: QuoteQueryState,
+  scope: CustomerScope | null = null
+): { where: string; params: SqlParam[] } {
   // A quote of an archived customer is hidden with its customer, until an
-  // administrator restores it from /customers/archived. A quote an administrator
-  // has been asked to delete is hidden until the request is approved or denied —
+  // administrator restores it from /customers/archived. A quote of a customer the
+  // reader cannot see follows that customer too. A quote an administrator has been
+  // asked to delete is hidden until the request is approved or denied —
   // `delete_requested_at IS NULL` is the one and only rule for that (see
   // `listQuotesAwaitingDeletion` for the one screen that still shows them).
   const clauses: string[] = ['cu.deleted_at IS NULL', 'q.delete_requested_at IS NULL'];
@@ -201,14 +206,19 @@ function buildQuoteWhere(state: QuoteQueryState): { where: string; params: SqlPa
     }
   }
 
+  if (scope) {
+    clauses.push(scope.sql);
+    params.push(...scope.params);
+  }
+
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
 /** The flexible quotes table query: multi-value filters, sorting and paging. */
 export async function listQuotes(state: QuoteQueryState): Promise<PagedResult<QuoteTableRow>> {
-  await verifySession();
+  const user = await verifySession();
 
-  const { where, params } = buildQuoteWhere(state);
+  const { where, params } = buildQuoteWhere(state, customerScopeOf(user));
 
   const totalRow = await queryOne<{ total: number }>(
     `SELECT COUNT(*) AS total ${QUOTE_JOINS} ${where}`,
@@ -234,33 +244,62 @@ export async function listQuotes(state: QuoteQueryState): Promise<PagedResult<Qu
 }
 
 /**
+ * Narrows a batch of quote ids to those whose customer this account may see. One plain
+ * read, so the locking statements below stay on `quotes` alone — a locking read would
+ * also lock the group-membership rows the scope's subquery touches.
+ */
+async function visibleQuoteIds(actor: AuthUser, ids: string[]): Promise<string[]> {
+  const scope = customerScopeOf(actor);
+  if (!scope) return ids;
+
+  const rows = await queryRows<{ id: string }>(
+    `SELECT q.id
+       FROM quotes q
+       JOIN customers cu ON cu.id = q.customer_id
+      WHERE q.id IN (${placeholders(ids)}) AND ${scope.sql}`,
+    [...ids, ...scope.params]
+  );
+
+  return rows.map((row) => row.id);
+}
+
+/**
  * The choices behind the table's two picklist filters: the active quote types
  * (with how many quotes hold each) and the statuses.
  *
  * Statuses come from the registry list, because they are not a lookup table, and a
  * status found in the quotes that the list does not know about is appended so it
- * stays filterable.
+ * stays filterable. Both counts honour the reader's scope, so a chip never promises
+ * more quotes than the table will show.
  */
 export async function getQuoteLookupOptions(): Promise<{
   types: QuoteFilterOption[];
   statuses: QuoteFilterOption[];
 }> {
-  await verifySession();
+  const user = await verifySession();
+  const scope = customerScopeOf(user);
+  const scopeExists = scope
+    ? ` AND EXISTS (SELECT 1 FROM customers cu
+                     WHERE cu.id = q.customer_id AND cu.deleted_at IS NULL AND ${scope.sql})`
+    : '';
+  const scopeParams = scope?.params ?? [];
 
   const types = await queryRows<QuoteFilterOption>(
     `SELECT qt.id, qt.name, NULL AS colour, COUNT(q.id) AS quote_count
        FROM quote_types qt
-       LEFT JOIN quotes q ON q.quote_type_id = qt.id AND q.delete_requested_at IS NULL
+       LEFT JOIN quotes q ON q.quote_type_id = qt.id AND q.delete_requested_at IS NULL${scopeExists}
       WHERE qt.is_active = 1
       GROUP BY qt.id, qt.name, qt.sort_order
-      ORDER BY qt.sort_order ASC, qt.name ASC`
+      ORDER BY qt.sort_order ASC, qt.name ASC`,
+    scopeParams
   );
 
   const stored = await queryRows<{ status: string; quote_count: number }>(
-    `SELECT status, COUNT(*) AS quote_count
-       FROM quotes
-      WHERE delete_requested_at IS NULL
-      GROUP BY status`
+    `SELECT q.status AS status, COUNT(*) AS quote_count
+       FROM quotes q
+      WHERE q.delete_requested_at IS NULL${scopeExists}
+      GROUP BY q.status`,
+    scopeParams
   );
   const counts = new Map(stored.map((row) => [row.status, Number(row.quote_count)]));
   const known = new Set(QUOTE_STATUSES.map((status) => status.key));
@@ -375,14 +414,21 @@ export async function getQuoteTypeOptions(): Promise<QuoteTypeOption[]> {
 export async function getQuoteCustomerContext(
   customerId: string
 ): Promise<QuoteCustomerContext | null> {
-  await verifySession();
+  const user = await verifySession();
 
   const id = customerId.trim();
   if (id === '') return null;
 
+  // A narrowed account can only start a quote for a customer it can see, so the
+  // builder's context is gated exactly like the customer record itself.
+  const scope = customerScopeOf(user);
+
   const customer = await queryOne<ContactOption>(
-    'SELECT id, name, account_no FROM customers WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-    [id]
+    `SELECT cu.id, cu.name, cu.account_no
+       FROM customers cu
+      WHERE cu.id = ? AND cu.deleted_at IS NULL${scope ? ` AND ${scope.sql}` : ''}
+      LIMIT 1`,
+    [id, ...(scope?.params ?? [])]
   );
   if (!customer) return null;
 
@@ -483,11 +529,16 @@ export async function getQuoteDocument(
   const actor = await verifySession();
   const allowHidden = options.allowHidden === true && actor.isAdmin;
 
+  // The document is the quote's printable self: a customer the reader cannot see hides
+  // it here exactly as it hides the record and the table row.
+  const scope = customerScopeOf(actor);
+
   const id = quoteId.trim();
   if (id === '') return null;
 
   // Everywhere but an administrator's preview, a marked quote's document is hidden.
   const hiddenClause = allowHidden ? '' : '\n        AND q.delete_requested_at IS NULL';
+  const scopeClause = scope ? `\n        AND ${scope.sql}` : '';
 
   const quote = await queryOne<{
     id: string;
@@ -547,9 +598,9 @@ export async function getQuoteDocument(
        LEFT JOIN quote_types qt ON qt.id = q.quote_type_id
        LEFT JOIN users owner ON owner.id = q.created_by
        LEFT JOIN users requester ON requester.id = q.delete_requested_by
-      WHERE q.id = ? ${hiddenClause}
+      WHERE q.id = ? ${hiddenClause}${scopeClause}
       LIMIT 1`,
-    [id]
+    [id, ...(scope?.params ?? [])]
   );
   if (!quote) return null;
 
@@ -719,6 +770,11 @@ export async function requestQuoteDeletion(
   const target = normalizeIds(ids);
   if (!target.ok) return target;
 
+  // Only the quotes this account can see are marked; the rest are simply not in the
+  // selection as far as this user is concerned.
+  const visible = await visibleQuoteIds(actor, target.ids);
+  if (visible.length === 0) return { ok: true, requested: 0, customerIds: [] };
+
   try {
     return await withTransaction(async (connection) => {
       const rows = await queryRowsOn<LoggableQuote>(
@@ -726,10 +782,10 @@ export async function requestQuoteDeletion(
         `SELECT ${LOG_QUOTE_SELECT}
            FROM quotes q
            JOIN customers cu ON cu.id = q.customer_id
-          WHERE q.id IN (${placeholders(target.ids)})
+          WHERE q.id IN (${placeholders(visible)})
             AND q.delete_requested_at IS NULL
           FOR UPDATE`,
-        target.ids
+        visible
       );
 
       if (rows.length === 0) return { ok: true as const, requested: 0, customerIds: [] };
@@ -1021,7 +1077,7 @@ function resolveQuoteAmount(
 export async function createQuote(input: QuoteInput): Promise<QuoteWriteResult> {
   const actor = await verifySession();
 
-  const resolved = await resolveQuoteWrite(input);
+  const resolved = await resolveQuoteWrite(input, customerScopeOf(actor));
   if (!resolved.ok) return resolved;
   const write = resolved.value;
 
@@ -1246,7 +1302,8 @@ async function logQuoteFieldChangeOn(
  * either of them would reject.
  */
 async function resolveQuoteWrite(
-  input: QuoteInput
+  input: QuoteInput,
+  scope: CustomerScope | null = null
 ): Promise<{ ok: true; value: ResolvedQuoteWrite } | { ok: false; error: string; field?: string }> {
   const customerId = input.customerId.trim();
   if (customerId === '') {
@@ -1254,10 +1311,13 @@ async function resolveQuoteWrite(
   }
 
   // Archived customers are invisible to the pickers, so a stale id must not hang a
-  // new quote off one.
+  // new quote off one. A narrowed account can only quote its own visible customers.
   const customer = await queryOne<{ id: string; name: string }>(
-    'SELECT id, name FROM customers WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-    [customerId]
+    `SELECT cu.id, cu.name
+       FROM customers cu
+      WHERE cu.id = ? AND cu.deleted_at IS NULL${scope ? ` AND ${scope.sql}` : ''}
+      LIMIT 1`,
+    [customerId, ...(scope?.params ?? [])]
   );
   if (!customer) {
     return {
@@ -1536,7 +1596,8 @@ function diffQuoteHeader(current: CurrentQuote, next: ResolvedQuoteWrite): Quote
  * account the same way the create form does.
  */
 export async function getQuoteForEdit(quoteId: string): Promise<QuoteEditData | null> {
-  await verifySession();
+  const user = await verifySession();
+  const scope = customerScopeOf(user);
 
   const id = quoteId.trim();
   if (id === '') return null;
@@ -1580,9 +1641,9 @@ export async function getQuoteForEdit(quoteId: string): Promise<QuoteEditData | 
        JOIN customers cu ON cu.id = q.customer_id
        LEFT JOIN quote_types qt ON qt.id = q.quote_type_id
        LEFT JOIN users owner ON owner.id = q.created_by
-      WHERE q.id = ? AND q.delete_requested_at IS NULL
+      WHERE q.id = ? AND q.delete_requested_at IS NULL${scope ? ` AND ${scope.sql}` : ''}
       LIMIT 1`,
-    [id]
+    [id, ...(scope?.params ?? [])]
   );
   if (!quote) return null;
 
@@ -1643,8 +1704,14 @@ export async function updateQuote(
   const id = quoteId.trim();
   if (id === '') return { ok: false, error: 'That quote no longer exists.' };
 
+  // The quote's present customer and the customer it is being saved against both have
+  // to be visible, or a narrowed account could move a hidden quote into its own list.
+  const scope = customerScopeOf(actor);
+  const [visible] = await visibleQuoteIds(actor, [id]);
+  if (!visible) return { ok: false, error: 'That quote no longer exists — it may have been deleted.' };
+
   // The same checks the create path runs: a save accepts nothing a create would refuse.
-  const resolved = await resolveQuoteWrite(input);
+  const resolved = await resolveQuoteWrite(input, scope);
   if (!resolved.ok) return resolved;
   const write = resolved.value;
 

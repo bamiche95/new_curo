@@ -34,6 +34,7 @@ export const ACTIVITY_TONES: Record<string, 'neutral' | 'positive' | 'warning' |
   CONTACT_UPDATED: 'warning',
   CONTACT_MOVED: 'warning',
   CONTACT_DELETED: 'danger',
+  TRANSPORT_LINKED: 'positive',
 };
 
 /** The card every tab renders its content into. */

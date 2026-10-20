@@ -11,7 +11,7 @@ import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 
-import { sessionCookieName, verifySessionToken } from '@/lib/auth/session';
+import { STALE_SESSION_CLEAR_PATH, sessionCookieName, verifySessionToken } from '@/lib/auth/session';
 import { queryOne } from '@/lib/db';
 
 export type AuthUser = {
@@ -21,6 +21,13 @@ export type AuthUser = {
   mustChangePassword: boolean;
   /** Gate for the destructive screens (Archived customers: restore / permanent delete). */
   isAdmin: boolean;
+  /**
+   * The open default: see every customer, contact and quote. An administrator can
+   * narrow one account from `/settings/access`, and `lib/customer-scope.ts` is the one
+   * place that becomes SQL. Read from the row on every request, so a change applies
+   * without a new sign-in.
+   */
+  canViewAllCustomers: boolean;
 };
 
 type UserAuthRow = {
@@ -30,6 +37,7 @@ type UserAuthRow = {
   must_change_password: number;
   token_version: number;
   is_admin: number;
+  can_view_all_customers: number;
 };
 
 /**
@@ -42,7 +50,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   if (!session) return null;
 
   const user = await queryOne<UserAuthRow>(
-    `SELECT id, name, email, must_change_password, token_version, is_admin
+    `SELECT id, name, email, must_change_password, token_version, is_admin, can_view_all_customers
        FROM users
       WHERE id = ?
       LIMIT 1`,
@@ -59,14 +67,25 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     email: user.email,
     mustChangePassword: Boolean(user.must_change_password),
     isAdmin: Boolean(user.is_admin),
+    canViewAllCustomers: Boolean(user.can_view_all_customers),
   };
 });
 
 /** Use inside protected pages/layouts: redirects to the login page when signed out. */
 export async function verifySession(): Promise<AuthUser> {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
-  return user;
+  if (user) return user;
+
+  // A token can be cryptographically valid and still be rejected here: the row is
+  // gone, or `token_version` was bumped by a password change / "log out everywhere".
+  // Proxy only checks the signature, so redirecting straight to /login bounced the
+  // browser back to /dashboard, which redirected here again — an endless loop that
+  // made the app unreachable for any browser still holding the old cookie. Clearing
+  // it first breaks the loop; the login form then renders normally.
+  const cookieStore = await cookies();
+  if (cookieStore.has(sessionCookieName())) redirect(STALE_SESSION_CLEAR_PATH);
+
+  redirect('/login');
 }
 
 /**

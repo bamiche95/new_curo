@@ -2,12 +2,33 @@ import type { Metadata } from 'next';
 
 import { SettingsCard, type SettingsCardProps } from '@/components/settings-card';
 import { verifySession } from '@/lib/auth/dal';
+import { getAccessTotals } from '@/lib/data/access';
 import { getSettingsOverview } from '@/lib/data/settings';
 import { formatNumber } from '@/lib/format';
 
 export const metadata: Metadata = {
   title: 'Settings',
 };
+
+/**
+ * The customer-access card, built from the same totals its page shows.
+ *
+ * It is a function rather than an inline object because the figure is read only for an
+ * administrator: `getSettingsOverview()` is deliberately not widened to carry it, so an
+ * ordinary user's page load never touches the access tables.
+ */
+function accessCard(totals: { users: number; restricted: number }): SettingsCardProps {
+  return {
+    title: 'Customer access',
+    description: 'Who may see which customers: everybody by default, or one account narrowed to its own and its groups’ customers.',
+    stat:
+      totals.restricted > 0
+        ? `${formatNumber(totals.restricted)} of ${formatNumber(totals.users)} accounts narrowed`
+        : `${formatNumber(totals.users)} accounts · everyone sees all customers`,
+    href: '/settings/access',
+    adminOnly: true,
+  };
+}
 
 /**
  * The settings hub.
@@ -22,6 +43,8 @@ export const metadata: Metadata = {
 export default async function SettingsPage() {
   const user = await verifySession();
   const overview = await getSettingsOverview();
+  // Read only for an administrator: the card below is the only thing that uses it.
+  const access = user.isAdmin ? await getAccessTotals() : null;
 
   const areas: SettingsCardProps[] = [
     {
@@ -58,6 +81,7 @@ export default async function SettingsPage() {
       href: '/settings/users',
       adminOnly: true,
     },
+    ...(access ? [accessCard(access)] : []),
     {
       title: 'Assignment groups',
       description: 'The owner groups a customer can be assigned to, and who belongs to each one.',

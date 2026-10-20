@@ -3,13 +3,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { IndustryBadge, StatusBadge } from '@/components/badges';
+import { IndustryBadge, Pill, StatusBadge } from '@/components/badges';
 import { CommentsTab } from '@/components/customer-detail/comments-tab';
 import { ContactsTab } from '@/components/customer-detail/contacts-tab';
 import { DetailsTab } from '@/components/customer-detail/details-tab';
 import { DocumentsTab } from '@/components/customer-detail/documents-tab';
+import { JobsTab } from '@/components/customer-detail/jobs-tab';
 import { QuotesTab } from '@/components/customer-detail/quotes-tab';
-import { EmptyRow, SectionCard } from '@/components/customer-detail/section';
 import { CustomerTabs, tabKey } from '@/components/customer-detail/tabs';
 import { UpdatesTab } from '@/components/customer-detail/updates-tab';
 import { verifySession } from '@/lib/auth/dal';
@@ -25,6 +25,12 @@ import {
   getLookupOptions,
   getMentionablePeople,
 } from '@/lib/data/customers';
+import {
+  getCustomerTransportState,
+  getCustomerJobRequests,
+  getTransportCandidates,
+  getTransportJobRequestOptions,
+} from '@/lib/data/job-requests';
 import { formatNumber } from '@/lib/format';
 
 export const metadata: Metadata = {
@@ -160,10 +166,25 @@ export default async function CustomerDetailPage({
       <QuotesTab customerId={id} quotes={await getCustomerQuotes(id)} isAdmin={user.isAdmin} />
     );
   } else if (tab === 'jobs') {
+    const [transport, requestData, optionData, candidateData] = await Promise.all([
+      getCustomerTransportState(id),
+      getCustomerJobRequests(id),
+      getTransportJobRequestOptions(),
+      getTransportCandidates({ name: customer.name, postcode: customer.postcode }),
+    ]);
     content = (
-      <SectionCard title="Jobs">
-        <EmptyRow>Jobs are not implemented yet — this tab is reserved for them.</EmptyRow>
-      </SectionCard>
+      <JobsTab
+        customerId={id}
+        customerAddress={customer.address}
+        customerPostcode={customer.postcode}
+        transport={transport}
+        requests={requestData.rows}
+        requestsError={requestData.error}
+        options={optionData.options}
+        optionsError={optionData.error}
+        candidates={candidateData.candidates}
+        candidatesError={candidateData.error}
+      />
     );
   } else if (tab === 'updates') {
     content = (
@@ -245,6 +266,23 @@ export default async function CustomerDetailPage({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <StatusBadge name={customer.status_name} colour={customer.status_colour} />
             <IndustryBadge name={customer.industry_name} />
+            {customer.transport_sync_status === 'linked' ? (
+              <span title={`Transport customer #${customer.transport_customer_id ?? ''}`}>
+                <Pill tone="positive">Transport linked</Pill>
+              </span>
+            ) : customer.transport_sync_status === 'pending' ? (
+              <span title={customer.transport_sync_error ?? 'Waiting to sync with transport'}>
+                <Pill tone="warning">Transport pending</Pill>
+              </span>
+            ) : customer.transport_sync_status === 'needs_review' ? (
+              <span title={customer.transport_sync_error ?? 'Choose a transport candidate on the Jobs tab'}>
+                <Pill tone="warning">Transport review</Pill>
+              </span>
+            ) : customer.transport_sync_status === 'error' ? (
+              <span title={customer.transport_sync_error ?? 'The last transport sync failed'}>
+                <Pill tone="danger">Transport error</Pill>
+              </span>
+            ) : null}
             {customer.assigned_to_name ?? customer.assigned_group_name ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
                 <span className="font-medium">

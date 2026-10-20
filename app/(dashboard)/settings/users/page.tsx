@@ -36,7 +36,15 @@ export default async function UsersPage() {
           </p>
         </div>
 
-        <UserCreateDialog />
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/settings/access"
+            className="crm-secondary-button rounded-lg border px-3 py-1.5 text-sm font-medium transition"
+          >
+            Customer access
+          </Link>
+          <UserCreateDialog />
+        </div>
       </div>
 
       <section className="crm-panel rounded-xl border">

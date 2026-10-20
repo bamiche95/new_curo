@@ -13,6 +13,7 @@ import 'server-only';
 import { v4 as uuidv4 } from 'uuid';
 
 import { getCurrentUser, verifySession } from '@/lib/auth/dal';
+import { customerScopeOf } from '@/lib/customer-scope';
 import { getLookupOptions } from '@/lib/data/customers';
 import { getQuoteLookupOptions } from '@/lib/data/quotes';
 import type { PagedResult, SavedReportRow } from '@/lib/data/types';
@@ -102,7 +103,7 @@ function keyRows(
 export async function runReport(state: ReportQueryState): Promise<ReportResult> {
   const user = await verifySession();
   const safe = restrictReportState(state, user.isAdmin);
-  const built = buildReport(safe, { isAdmin: user.isAdmin });
+  const built = buildReport(safe, { isAdmin: user.isAdmin, scope: customerScopeOf(user) });
 
   const totalRow = await queryOne<{ total: number }>(built.totalSql, built.params);
   const total = Number(totalRow?.total ?? 0);
@@ -135,7 +136,7 @@ export async function runReport(state: ReportQueryState): Promise<ReportResult> 
 export async function runReportExport(state: ReportQueryState): Promise<ReportExport> {
   const user = await verifySession();
   const safe = restrictReportState(state, user.isAdmin);
-  const built = buildReport(safe, { isAdmin: user.isAdmin });
+  const built = buildReport(safe, { isAdmin: user.isAdmin, scope: customerScopeOf(user) });
 
   const [rows, countRow] = await Promise.all([
     queryRows<Record<string, unknown>>(`${built.rowsSql}\n    LIMIT ?`, [

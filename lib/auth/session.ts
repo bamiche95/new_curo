@@ -71,6 +71,16 @@ export function sessionCookieName(): string {
   return authConfig().cookieName;
 }
 
+/**
+ * Where a session cookie that the database rejects (deleted user, or a bumped
+ * `token_version`) is cleared before the login form is shown.
+ *
+ * Proxy only verifies the signature, so redirecting such a browser straight to
+ * `/login` sent it back to `/dashboard` and looped forever. This route is public
+ * for that reason: it has to run even when the token is no longer accepted.
+ */
+export const STALE_SESSION_CLEAR_PATH = '/api/auth/expired';
+
 export type SessionCookieOptions = {
   httpOnly: boolean;
   sameSite: 'lax';

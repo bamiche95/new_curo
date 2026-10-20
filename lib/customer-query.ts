@@ -181,6 +181,10 @@ const query = createTableQuery<CustomerColumnKey>({
   columns: CUSTOMER_COLUMNS,
   defaultSort: DEFAULT_SORT,
   basePath: '/customers',
+  // The dashboard links to `/customers?status=<id>`, `?status=none` and
+  // `?industry=<id>`. They are aliases for `f.status`/`f.industry`, so clicking a
+  // chart segment filters the table instead of being dropped and showing every row.
+  aliases: { status: 'status', industry: 'industry', assigned_to: 'assigned_to' },
 });
 
 export const DEFAULT_COLUMNS = query.defaultColumns;
