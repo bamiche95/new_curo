@@ -46,6 +46,11 @@ type Props = {
   isAdmin: boolean;
   /** How many quotes are waiting for an administrator's decision. */
   awaiting: number;
+  /**
+   * Shown under the empty state when the reader's customer scope is narrowed: quotes
+   * follow their customer, so an access cut looks exactly like having no quotes.
+   */
+  emptyStateHint?: string;
 };
 
 /**
@@ -68,6 +73,7 @@ export function QuotesTable({
   statuses,
   isAdmin,
   awaiting,
+  emptyStateHint,
 }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -361,6 +367,9 @@ export function QuotesTable({
                       className="px-4 py-12 text-center text-zinc-500 dark:text-zinc-400"
                     >
                       {total === 0 ? 'No quotes yet.' : 'No quotes match these filters.'}
+                      {emptyStateHint ? (
+                        <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">{emptyStateHint}</div>
+                      ) : null}
                     </td>
                   </tr>
                 ) : (

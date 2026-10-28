@@ -62,6 +62,9 @@ type AccessUserRow = {
   email: string;
   is_admin: number;
   can_view_all_customers: number;
+  last_changed_at: Date | null;
+  last_changed_by: string | null;
+  last_change_scope: 'all' | 'restricted' | null;
 };
 
 /**
@@ -71,14 +74,28 @@ type AccessUserRow = {
  * list is a handful of people on a screen an administrator opens rarely, and a single
  * statement per row keeps each count bound to that account's own id inside the real
  * predicate instead of a correlated approximation of it.
+ *
+ * The last change comes back with the row, in the same three correlated subqueries, and
+ * ordered exactly as `listAccessChanges()` orders the trail — so "Last changed" and
+ * "Recent changes" can never pick a different row for the same account. An account with
+ * no row at all never had its switch changed here, which is itself worth showing: a
+ * narrowed account with nothing recorded was changed in the database, not on this screen.
  */
 export async function listAccessRows(): Promise<{ rows: AccessRow[]; totalCustomers: number }> {
   await verifySession();
 
   const users = await queryRows<AccessUserRow>(
-    `SELECT id, name, email, is_admin, can_view_all_customers
-       FROM users
-      ORDER BY is_admin DESC, name ASC`
+    `SELECT u.id, u.name, u.email, u.is_admin, u.can_view_all_customers,
+            (SELECT MAX(c.changed_at) FROM user_access_changes c WHERE c.user_id = u.id)
+              AS last_changed_at,
+            (SELECT c.actor_name FROM user_access_changes c
+              WHERE c.user_id = u.id
+              ORDER BY c.changed_at DESC, c.id DESC LIMIT 1) AS last_changed_by,
+            (SELECT c.next_scope FROM user_access_changes c
+              WHERE c.user_id = u.id
+              ORDER BY c.changed_at DESC, c.id DESC LIMIT 1) AS last_change_scope
+       FROM users u
+      ORDER BY u.is_admin DESC, u.name ASC`
   );
 
   const totalRow = await queryOne<{ total: number }>(
@@ -115,6 +132,9 @@ export async function listAccessRows(): Promise<{ rows: AccessRow[]; totalCustom
         own_customers: counts.own,
         group_names: groupsByUser.get(user.id) ?? [],
         group_customers: counts.group,
+        last_changed_at: user.last_changed_at ?? null,
+        last_changed_by: user.last_changed_by ?? null,
+        last_change_scope: user.last_change_scope ?? null,
       };
     })
   );

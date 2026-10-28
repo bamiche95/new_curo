@@ -19,7 +19,8 @@
     "db:migrate-transport-bridge": "node scripts/migrate-transport-bridge.mjs",
     "db:migrate-visibility": "node scripts/migrate-customer-visibility.mjs",
     "db:backfill-vtiger": "node scripts/backfill-from-vtiger.mjs",
-    "db:backfill-catalogue": "node scripts/backfill-catalogue-from-vtiger.mjs"
+    "db:backfill-catalogue": "node scripts/backfill-catalogue-from-vtiger.mjs",
+    "db:sync-vtiger": "node scripts/sync-from-vtiger.mjs"
   },
   "dependencies": {
     "@tanstack/react-table": "^9.2.4",

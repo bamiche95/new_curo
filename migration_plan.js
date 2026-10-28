@@ -1,21 +1,18 @@
 import mysql from 'mysql2/promise';
 import { v4 as uuidv4 } from 'uuid';
 
-const vtigerConfig = {
-  host: process.env.VTIGER_DB_HOST || '',
-  user: process.env.VTIGER_DB_USER || '',
-  password: process.env.VTIGER_DB_PASSWORD || '',
-  database: process.env.VTIGER_DB_NAME || '',
-  port: 3307,
-};
+import { loadEnv, newDbConfig, vtigerDbConfig } from './scripts/lib/load-env.mjs';
 
-const newDbConfig = {
-  host: process.env.NEW_DB_HOST || '',
-  user: process.env.NEW_DB_USER || '',
-  password: process.env.NEW_DB_PASSWORD || '',
-  database: process.env.NEW_DB_NAME || '',
-  port: 3307,
-};
+loadEnv();
+
+/**
+ * The original one-shot importer. It TRUNCATEs `communications`, `contacts` and
+ * `customers` and gives every customer a fresh UUID, so quotes, `customer_activity`,
+ * transport links and any comment or customer created in this app are lost. It now
+ * refuses to run without `--reset=YES`, and `npm run db:sync-vtiger` is the tool to
+ * use for ordinary catch-up runs.
+ */
+const resetRequested = process.argv.includes('--reset=YES');
 
 async function masterMigrationPipeline() {
   console.log('🚀 Starting Automated Master Migration Pipeline...');
@@ -24,9 +21,20 @@ async function masterMigrationPipeline() {
   let newDbConn;
 
   try {
-    vtigerConn = await mysql.createConnection(vtigerConfig);
-    newDbConn = await mysql.createConnection(newDbConfig);
+    vtigerConn = await mysql.createConnection(vtigerDbConfig());
+    newDbConn = await mysql.createConnection(newDbConfig());
     console.log('✅ Connected to both databases.');
+
+    if (!resetRequested) {
+      console.error('🛑 Refusing to run: this importer rebuilds customers, contacts and communications');
+      console.error('   from scratch, giving every customer a new UUID. Quotes, customer_activity and');
+      console.error('   transport links would be orphaned and comments written in this app would be lost.');
+      console.error('   Use `npm run db:sync-vtiger -- --apply` to copy only what is new in Vtiger, or');
+      console.error('   `node migration_plan.js --reset=YES` if a full rebuild really is what you want.');
+      process.exitCode = 1;
+      return;
+    }
+
 // Optional: Clean slate before migration
     await newDbConn.query('SET FOREIGN_KEY_CHECKS = 0;');
     await newDbConn.query('TRUNCATE TABLE communications;');

@@ -121,6 +121,11 @@ export default async function AccessPage() {
       <section className="crm-panel rounded-xl border">
         <div className="crm-section-heading border-b px-5 py-3">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Recent changes</h2>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            Every change made from this screen, newest first, and the source of each account&rsquo;s
+            &ldquo;Last changed&rdquo; column. A narrowed account with nothing on record here was changed in the
+            database instead — switching it on this screen brings it back into the trail.
+          </p>
         </div>
 
         {changes.length === 0 ? (

@@ -670,6 +670,15 @@ export type AccessRow = {
   /** Named groups it belongs to, and how many assignments those groups carry. */
   group_names: string[];
   group_customers: number;
+  /**
+   * The newest change recorded in `user_access_changes` for this account, or `null` when
+   * the switch has never been changed from `/settings/access`. On a narrowed account a
+   * `null` here is the tell that the flag was set outside this screen — the restriction
+   * is real, but nothing says who made it or when.
+   */
+  last_changed_at: Date | null;
+  last_changed_by: string | null;
+  last_change_scope: 'all' | 'restricted' | null;
 };
 
 /** One administrator's change of an account's scope, newest first. */

@@ -151,6 +151,13 @@ markup and styling stay Tailwind):
   flagged `is_default` loads automatically when `/customers` is opened with no state of your own.
   Views are private to their owner and names are unique per user + entity. Sorting stays yours: while
   a view is open the URL pins `sort`/`dir`, so clicking a header always beats the view's stored sort.
+  The sidebar lists only the views you saved, under a pinned **All customers** row that is the built-in
+  table — no filters, default columns and sort — and the table's fallback whenever no view applies.
+  **+ New** opens a name form and saves what is on screen as an additional view, so a second view can be
+  created without leaving — or overwriting — the one that is open; the pencil edits the open view and
+  holds **Make default** and **Delete**. With no views at all, or after the open view is deleted, the
+  table renders those built-in defaults rather than an empty screen; an empty `view=` asks for the same
+  plain table even when a default view exists.
 
 | URL parameter | Meaning |
 | --- | --- |
@@ -159,7 +166,7 @@ markup and styling stay Tailwind):
 | `sort` / `dir` | sort column and direction (always written while a view is open) |
 | `cols` | comma-separated visible columns, in order |
 | `size` / `page` | page size (10/25/50/100) and page number |
-| `view` | saved view id to apply |
+| `view` | saved view id to apply; an empty `view=` forces the plain table even when a default view exists (the **All customers** row and Clear both write it) |
 
 ### Contacts data table
 
@@ -604,6 +611,13 @@ nothing: their scope is always "all", whatever the column says. Every change is 
 the same transaction as the update, so it can never go on record without happening or happen without a record, and
 the page lists the most recent ones.
 
+A restriction nobody can see is indistinguishable from lost data, so the four lists it shortens — customers, contacts,
+quotes and the dashboard — open with a banner saying how many of the M customers the account can see, and their empty
+states repeat it: no rows there can mean a scope, not a deletion. Each row on `/settings/access` shows its account's
+**Last changed** from `user_access_changes`; a narrowed row that reads *Set outside this screen* was changed in the
+database instead. That is why the flag is only ever changed there — raw SQL narrows an account without leaving a record
+anyone can find.
+
 "Own + groups" means `assigned_to = me` **or** a customer assigned to one of my `assignment_group_members` groups
 **or** an unassigned customer (`assigned_to` and `assigned_group_id` both NULL) — nobody else owns those, which is
 what "assigned to another individual or group" excludes. A customer a restricted account creates is assigned to
@@ -670,6 +684,20 @@ Vtiger address parts map as: `bill_street → address`, `bill_pobox → address_
 locality, e.g. "Oadby"), `bill_city → town`, `bill_state → county`, `bill_code → postcode`,
 `bill_country → country`. Multi-line streets are flattened to comma-separated text.
 
+Catching up with Vtiger after the initial import is `npm run db:sync-vtiger` — dry run by default, `--apply` to
+write, `--rollback-out=<file>` to save the SQL that undoes the run. It matches on `vtiger_account_id` /
+`vtiger_contact_id` / `vtiger_comment_id` / `vtiger_mention_id`, so it only INSERTs what is missing and never
+rewrites an existing `id`: quotes, activity, transport links and comments written here stay attached. The
+2026-10-26 run added 5 accounts, 28 contacts and 40 comments. Edited names/emails/phones are **reported, not
+applied** unless `--overwrite-fields` is passed, because nothing records which side changed last — `customers`,
+`contacts` and `communications` carry no `created_at`/`updated_at`. Two of the accounts arrived with an
+`account_no` already in use (the app had handed `015072`/`015073` to customers created here), so they were
+renumbered `015077`/`015078`; 3,422 contacts in Vtiger have no account at all and cannot be shown here; and the
+seven `vtiger_modcomments` rows whose `modcommentsid` is `0` are skipped, because they can never be matched
+again — importing them would append another copy on every run. `node migration_plan.js` is the original one-shot
+importer: it now refuses to run without `--reset=YES`, because it truncates `customers`/`contacts`/`communications`
+and gives every customer a new UUID.
+
 The **quote catalogue** was mirrored from Vtiger by `npm run db:backfill-catalogue`: 184 products and 78 services
 (the 10 rows Vtiger itself deleted are skipped), matched on `vtiger_product_id` / `vtiger_service_id` so a re-run
 refreshes instead of duplicating — a row created in the app carries no Vtiger id and is never touched. Vtiger's
@@ -702,7 +730,7 @@ be served through an authenticated route — never from `public/`.
 | `npm run db:migrate-auth` | Idempotently add the auth columns to `users` |
 | `npm run db:seed-password -- --email <address> --password <value> [--force]` | Set one user's password |
 | `npm run db:seed-password -- --all --password <value>` | Set the same temporary password for every user |
-| `node migration_plan.js` | Re-run the Vtiger data migration (users and passwords are preserved) |
+| `node migration_plan.js --reset=YES` | Rebuild customers/contacts/communications from Vtiger. Refuses to run without the flag, because it truncates those tables and re-keys every customer (`users` and their passwords are preserved) |
 | `npm run db:migrate-extras` | Idempotently create the customer extras tables + `customers` columns (reads `scripts/sql/002_customer_extras.sql`) |
 | `npm run db:migrate-mentions` | Idempotently create `communication_mentions` — the contacts and colleagues tagged in a comment (reads `scripts/sql/003_communication_mentions.sql`) |
 | `npm run db:seed-lookups` | Upsert the customer status, industry and quote-type lookups by `code` — never deletes, never re-enables a value you deactivated |
@@ -712,7 +740,8 @@ be served through an authenticated route — never from `public/`.
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
-| `npm run db:backfill-vtiger` | Fill status/industry/addresses/assignment/admins from Vtiger (`--status`, `--industry`, `--addresses`, `--assignment`, `--admins`, `--dry-run`). Re-runnable, and the repair tool to run after `node migration_plan.js` recreates customers |
+| `npm run db:backfill-vtiger` | Fill status/industry/addresses/assignment/admins from Vtiger (`--status`, `--industry`, `--addresses`, `--assignment`, `--admins`, `--dry-run`). Re-runnable, and the repair tool to run after `node migration_plan.js --reset=YES` recreates customers |
+| `npm run db:sync-vtiger` | Copy **new** accounts, contacts, comments and mentions from Vtiger without touching what already exists (`--apply` to write, `--dry-run` is the default; `--overwrite-fields` to let Vtiger win on edited name/email/phone; `--archive-deleted` to soft-delete accounts Vtiger deleted; `--accounts`/`--contacts`/`--comments` to limit the sections; `--rollback-out=<file>` to save the undo SQL). Idempotent — re-run it freely |
 
 ## Getting Started
 

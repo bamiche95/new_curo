@@ -5,7 +5,7 @@ import { useState, useTransition } from 'react';
 import { Pill } from '@/components/badges';
 import { setCustomerAccessAction } from '@/lib/access-actions';
 import type { AccessRow } from '@/lib/data/types';
-import { formatNumber } from '@/lib/format';
+import { formatDateTime, formatNumber } from '@/lib/format';
 
 const cellClasses = 'px-4 py-3 align-middle text-zinc-600 dark:text-zinc-400';
 const headClasses = 'px-4 py-2 font-medium';
@@ -18,6 +18,12 @@ const optionOff =
 
 type Notice = { tone: 'info' | 'error'; text: string };
 
+/** How a recorded scope reads in the Last changed column — same words as the trail. */
+const CHANGE_SCOPE_LABELS: Record<string, string> = {
+  all: 'to all customers',
+  restricted: 'to own + groups',
+};
+
 /**
  * The switch per account, with the consequence written next to it.
  *
@@ -25,6 +31,10 @@ type Notice = { tone: 'info' | 'error'; text: string };
  * the tables use, so the number is exactly what that account would find after its next
  * page load. The write is a Server Action that re-checks `isAdmin` and records the
  * change, so this component holds no permission logic of its own.
+ *
+ * The last column reads that same trail, so a restriction nobody recorded on this screen
+ * is marked as exactly that instead of passing for a decision someone here will remember
+ * making.
  */
 export function AccessTable({
   rows,
@@ -98,6 +108,9 @@ export function AccessTable({
               </th>
               <th scope="col" className={headClasses}>
                 Assigned to them
+              </th>
+              <th scope="col" className={headClasses}>
+                Last changed
               </th>
             </tr>
           </thead>
@@ -173,6 +186,33 @@ export function AccessTable({
                         <div className="text-zinc-500 dark:text-zinc-400">
                           {groups ? `Groups: ${groups}` : 'No assignment groups'}
                         </div>
+                      </div>
+                    )}
+                  </td>
+
+                  <td className={cellClasses}>
+                    {isAdmin ? (
+                      <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>
+                    ) : row.last_changed_at ? (
+                      <div className="space-y-1 text-xs">
+                        <div className="text-zinc-700 dark:text-zinc-300">
+                          {formatDateTime(row.last_changed_at)}
+                        </div>
+                        <div className="text-zinc-500 dark:text-zinc-400">
+                          {row.last_changed_by ? `by ${row.last_changed_by}` : 'by an unknown account'}
+                          {row.last_change_scope
+                            ? ` · ${CHANGE_SCOPE_LABELS[row.last_change_scope] ?? row.last_change_scope}`
+                            : ''}
+                        </div>
+                      </div>
+                    ) : seesAll ? (
+                      <span className="text-xs text-zinc-500 dark:text-zinc-400">Never changed</span>
+                    ) : (
+                      <div className="space-y-1 text-xs">
+                        <div className="font-medium text-amber-700 dark:text-amber-400">
+                          Set outside this screen — no audit record.
+                        </div>
+                        <div className="text-zinc-500 dark:text-zinc-400">Changing it here starts the trail.</div>
                       </div>
                     )}
                   </td>

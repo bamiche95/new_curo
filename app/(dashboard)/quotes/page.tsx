@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import { CustomerScopeNotice } from '@/components/customer-scope-notice';
 import { QuotesTable } from '@/components/quote-table/quotes-table';
 import { verifySession } from '@/lib/auth/dal';
 import {
@@ -9,6 +10,7 @@ import {
   listQuotes,
   nextQuoteNo,
 } from '@/lib/data/quotes';
+import { getCustomerScopeSummary, scopeEmptyStateHint } from '@/lib/data/scope-summary';
 import { parseQuoteQuery, type RawParams } from '@/lib/quote-query';
 
 export const metadata: Metadata = {
@@ -39,11 +41,12 @@ export default async function QuotesPage({
   const params = (await searchParams) as RawParams;
   const state = parseQuoteQuery(params);
   const user = await verifySession();
-  const [result, options, nextNo, awaiting] = await Promise.all([
+  const [result, options, nextNo, awaiting, scopeSummary] = await Promise.all([
     listQuotes(state),
     getQuoteLookupOptions(),
     nextQuoteNo(),
     user.isAdmin ? countQuotesAwaitingDeletion() : Promise.resolve(0),
+    getCustomerScopeSummary(),
   ]);
 
   return (
@@ -76,6 +79,8 @@ export default async function QuotesPage({
         </p>
       </div>
 
+      <CustomerScopeNotice summary={scopeSummary} />
+
       <QuotesTable
         rows={result.rows}
         total={result.total}
@@ -86,6 +91,7 @@ export default async function QuotesPage({
         statuses={options.statuses}
         isAdmin={user.isAdmin}
         awaiting={awaiting}
+        emptyStateHint={scopeEmptyStateHint(scopeSummary)}
       />
     </div>
   );

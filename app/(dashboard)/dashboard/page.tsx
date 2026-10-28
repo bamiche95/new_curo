@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Building2, Clock3, ContactRound, MessageCircleMore } from 'lucide-react';
 
+import { CustomerScopeNotice } from '@/components/customer-scope-notice';
 import { IndustryBarChart, type IndustryBar } from '@/components/dashboard/industry-bar-chart';
 import { StatusDonutChart, type StatusSlice } from '@/components/dashboard/status-donut-chart';
 import {
@@ -11,6 +12,7 @@ import {
   getTopIndustries,
   getWatchlist,
 } from '@/lib/data/dashboard';
+import { getCustomerScopeSummary } from '@/lib/data/scope-summary';
 import { formatDateTime, formatNumber } from '@/lib/format';
 
 export const metadata: Metadata = {
@@ -41,12 +43,13 @@ const CARD_TONES = {
 } as const;
 
 export default async function DashboardPage() {
-  const [stats, statusBreakdown, industries, watchlist, communications] = await Promise.all([
+  const [stats, statusBreakdown, industries, watchlist, communications, scopeSummary] = await Promise.all([
     getDashboardStats(),
     getStatusBreakdown(),
     getTopIndustries(8),
     getWatchlist(),
     getRecentCommunications(10),
+    getCustomerScopeSummary(),
   ]);
 
   const cards = [
@@ -96,6 +99,8 @@ export default async function DashboardPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Dashboard</h1>
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">Customer activity migrated from Vtiger.</p>
       </div>
+
+      <CustomerScopeNotice summary={scopeSummary} />
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => {

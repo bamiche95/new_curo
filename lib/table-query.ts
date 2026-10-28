@@ -59,6 +59,14 @@ export type BaseQueryState<K extends string = string> = {
   cols: K[];
   page: number;
   size: number;
+  /**
+   * The saved view the URL names.
+   *
+   * `null` means the URL said nothing about views, so the user's default view may
+   * be applied. `''` means "no view, on purpose" — the sidebar's All customers
+   * link and the table's Clear button write it, so the plain table cannot be
+   * replaced by a default view.
+   */
   viewId: string | null;
 };
 
@@ -192,6 +200,10 @@ export function createTableQuery<K extends string>(config: {
     const pageParam = Number.parseInt(toArray(params.page)[0] ?? '', 10);
     const sizeParam = Number.parseInt(toArray(params.size)[0] ?? '', 10);
 
+    // An empty `view=` is kept as `''`: it is the explicit "unsaved table"
+    // marker, not the same thing as a URL that never mentions views at all.
+    const viewParam = toArray(params.view);
+
     return {
       filters,
       ranges,
@@ -200,7 +212,7 @@ export function createTableQuery<K extends string>(config: {
       cols,
       page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
       size: (PAGE_SIZES as readonly number[]).includes(sizeParam) ? sizeParam : DEFAULT_PAGE_SIZE,
-      viewId: toArray(params.view)[0] || null,
+      viewId: viewParam.length > 0 ? viewParam[0] : null,
     };
   }
 
@@ -220,14 +232,19 @@ export function createTableQuery<K extends string>(config: {
     // With a view open the URL has to pin the sort even when it is the app default.
     // An omitted `sort`/`dir` means "let the view decide", which made a view that
     // stored `name DESC` impossible to flip back to A-Z: the click was dropped and
-    // the view's descending sort came straight back.
-    const pinSort = state.viewId !== null;
+    // the view's descending sort came straight back. The empty `''` marker is the
+    // unsaved table, not a view, so it does not need its sort pinned.
+    const pinSort = Boolean(state.viewId);
     if (pinSort || state.sort !== defaultSort) params.set('sort', state.sort);
     if (pinSort || state.dir !== 'asc') params.set('dir', state.dir);
     if (state.cols.join(',') !== defaultColumns.join(',')) params.set('cols', state.cols.join(','));
     if (state.page > 1) params.set('page', String(state.page));
     if (state.size !== DEFAULT_PAGE_SIZE) params.set('size', String(state.size));
-    if (state.viewId) params.set('view', state.viewId);
+    // `view=` (empty) is meaningful, so it is written rather than skipped: the
+    // pinned "All customers" link and Clear both use it to hold the table in its
+    // unsaved state, instead of letting the resulting pristine-looking URL
+    // re-apply the default view.
+    if (state.viewId !== null) params.set('view', state.viewId);
 
     return params;
   }
@@ -246,9 +263,14 @@ export function createTableQuery<K extends string>(config: {
     // default view re-scope a drill-down landing, so the chart they clicked and the
     // rows they got had nothing to do with each other.
     const hasAlias = aliasEntries.some(([param]) => params[param] !== undefined);
+    // `?view=` (empty) is an explicit request for the unsaved table. Without this,
+    // the default view was re-applied on top of it and the sidebar could never
+    // leave the default.
+    const namesAView = params.view !== undefined;
     return (
       !hasFilters &&
       !hasAlias &&
+      !namesAView &&
       ['sort', 'dir', 'cols'].every((key) => params[key] === undefined)
     );
   }

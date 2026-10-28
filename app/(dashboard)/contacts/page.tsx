@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 
 import { ContactsTable } from '@/components/contact-table/contacts-table';
+import { CustomerScopeNotice } from '@/components/customer-scope-notice';
 import { parseContactQuery, type RawParams } from '@/lib/contact-query';
 import { listContacts } from '@/lib/data/contacts';
+import { getCustomerScopeSummary, scopeEmptyStateHint } from '@/lib/data/scope-summary';
 
 export const metadata: Metadata = {
   title: 'Contacts',
@@ -22,7 +24,7 @@ export default async function ContactsPage({
 }) {
   const params = (await searchParams) as RawParams;
   const state = parseContactQuery(params);
-  const result = await listContacts(state);
+  const [result, scopeSummary] = await Promise.all([listContacts(state), getCustomerScopeSummary()]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
@@ -34,12 +36,15 @@ export default async function ContactsPage({
         </p>
       </div>
 
+      <CustomerScopeNotice summary={scopeSummary} />
+
       <ContactsTable
         rows={result.rows}
         total={result.total}
         page={result.page}
         pageCount={result.pageCount}
         state={state}
+        emptyStateHint={scopeEmptyStateHint(scopeSummary)}
       />
     </div>
   );

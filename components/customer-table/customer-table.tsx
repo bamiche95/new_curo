@@ -47,6 +47,12 @@ type Props = {
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /**
+   * A sentence shown under the empty state when the reader's customer scope is narrowed:
+   * an empty table can mean "outside your scope" as easily as "no match", and the two
+   * must not look the same.
+   */
+  emptyStateHint?: string;
 };
 
 /**
@@ -57,7 +63,17 @@ type Props = {
  * entirely by the URL, so every view is shareable and survives a refresh.
  * Saved views live in the sibling `ViewsSidebar`.
  */
-export function CustomerTable({ rows, total, page, pageCount, state, statuses, industries, owners }: Props) {
+export function CustomerTable({
+  rows,
+  total,
+  page,
+  pageCount,
+  state,
+  statuses,
+  industries,
+  owners,
+  emptyStateHint,
+}: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [openColumns, setOpenColumns] = useState(false);
@@ -152,9 +168,11 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
   const filterCount = activeFilterCount(state);
   /**
    * Clear drops filters *and* the selected view (so a view's own filters don't
-   * come straight back), while keeping your sort, columns and page size.
+   * come straight back), while keeping your sort, columns and page size. The
+   * empty `view=` marker keeps the result on the unsaved table even when the
+   * cleared URL would otherwise be pristine and re-apply the default view.
    */
-  const clearHref = queryHref({ ...state, filters: {}, ranges: {}, page: 1, viewId: null });
+  const clearHref = queryHref({ ...state, filters: {}, ranges: {}, page: 1, viewId: '' });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -269,7 +287,10 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
             <input type="hidden" name="dir" value={state.dir} />
             <input type="hidden" name="cols" value={state.cols.join(',')} />
             <input type="hidden" name="size" value={state.size} />
-            {state.viewId ? <input type="hidden" name="view" value={state.viewId} /> : null}
+            {/* `view=` (empty) is the explicit unsaved marker, so it has to survive
+                a search/sort/paginate post too: without it the resulting URL
+                looks pristine and the default view comes straight back. */}
+            {state.viewId !== null ? <input type="hidden" name="view" value={state.viewId} /> : null}
 
             <table className="crm-data-table w-full border-collapse text-left text-sm">
               <thead>
@@ -386,6 +407,9 @@ export function CustomerTable({ rows, total, page, pageCount, state, statuses, i
                         <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
                           No customers match these filters.
                         </p>
+                        {emptyStateHint ? (
+                          <p className="text-xs text-amber-700 dark:text-amber-400">{emptyStateHint}</p>
+                        ) : null}
                       </div>
                     </td>
                   </tr>

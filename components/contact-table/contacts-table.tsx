@@ -41,6 +41,11 @@ type Props = {
   page: number;
   pageCount: number;
   state: ContactQueryState;
+  /**
+   * Shown under the empty state when the reader's customer scope is narrowed, because a
+   * contact list cut short by access looks exactly like a contact list with no matches.
+   */
+  emptyStateHint?: string;
 };
 
 /**
@@ -50,7 +55,7 @@ type Props = {
  * filtering, sorting and paging all happen server-side in MySQL and are driven
  * entirely by the URL, so every view is shareable and survives a refresh.
  */
-export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
+export function ContactsTable({ rows, total, page, pageCount, state, emptyStateHint }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [openColumns, setOpenColumns] = useState(false);
@@ -322,6 +327,9 @@ export function ContactsTable({ rows, total, page, pageCount, state }: Props) {
                       className="px-4 py-12 text-center text-zinc-500 dark:text-zinc-400"
                     >
                       No contacts match these filters.
+                      {emptyStateHint ? (
+                        <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">{emptyStateHint}</div>
+                      ) : null}
                     </td>
                   </tr>
                 ) : (
