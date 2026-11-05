@@ -98,6 +98,7 @@ export type TableQuery<K extends string> = {
   parse(params: RawParams): BaseQueryState<K>;
   toSearchParams(state: BaseQueryState<K>): URLSearchParams;
   queryHref(state: BaseQueryState<K>): string;
+  listReturnHref(state: BaseQueryState<K>): string;
   isPristine(params: RawParams): boolean;
   activeFilterCount(state: BaseQueryState<K>): number;
   viewToState(view: SavedViewRow, base: BaseQueryState<K>, params?: RawParams): BaseQueryState<K>;
@@ -254,6 +255,18 @@ export function createTableQuery<K extends string>(config: {
     return query ? `${basePath}?${query}` : basePath;
   }
 
+  /**
+   * This table's URL as a record page's `from=` value, so a record opened from a
+   * filtered list can offer the way back (see `lib/return-to.ts`).
+   *
+   * The plain table needs no marker: `basePath` on its own already *is* that table,
+   * and an empty value keeps record links clean when nothing has been narrowed.
+   */
+  function listReturnHref(state: BaseQueryState<K>): string {
+    const href = queryHref(state);
+    return href === basePath ? '' : href;
+  }
+
   /** True when the URL carries no filters, sort or column selection. */
   function isPristine(params: RawParams): boolean {
     const hasFilters = Object.keys(params).some(
@@ -326,6 +339,7 @@ export function createTableQuery<K extends string>(config: {
     parse,
     toSearchParams,
     queryHref,
+    listReturnHref,
     isPristine,
     activeFilterCount,
     viewToState,

@@ -120,6 +120,7 @@ export const columnDef = query.columnDef;
 export const parseQuoteQuery = query.parse;
 export const toSearchParams = query.toSearchParams;
 export const queryHref = query.queryHref;
+export const listReturnHref = query.listReturnHref;
 export const activeFilterCount = query.activeFilterCount;
 
 export { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@/lib/table-query';

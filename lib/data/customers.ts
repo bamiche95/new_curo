@@ -15,6 +15,7 @@ import {
   customerScopeOf,
   type CustomerScope,
 } from '@/lib/customer-scope';
+import { removeCustomerDocumentFolder } from '@/lib/document-storage';
 import {
   editableColumn,
   type CellUpdateResult,
@@ -37,7 +38,6 @@ import type {
   ContactRow,
   CustomerDetail,
   CustomerTableRow,
-  DocumentRow,
   LookupOption,
   MentionRef,
   PagedResult,
@@ -869,6 +869,11 @@ export async function restoreCustomers(
  * customer — which cascades into contacts, addresses, quotes, documents,
  * communications and the activity trail. Only rows that are already archived can
  * ever be purged, so even a crafted request cannot remove a live customer.
+ *
+ * The uploaded files go too, but only after the transaction has committed: they are
+ * emptied with one `rm -r` per customer folder (see `lib/document-storage.ts`). Doing it
+ * inside the transaction would destroy the files of a purge that then rolled back, and
+ * the cascaded `documents` rows that came back would point at nothing.
  */
 export async function purgeCustomers(
   ids: string[]
@@ -880,7 +885,10 @@ export async function purgeCustomers(
   if (!target.ok) return target;
 
   try {
-    return await withTransaction(async (connection) => {
+    /** Filled inside the transaction, read once it has committed. */
+    let purgedIds: string[] = [];
+
+    const result = await withTransaction(async (connection) => {
       const rows = await queryRowsOn<CountedCustomer>(
         connection,
         `SELECT cu.id, cu.name, cu.account_no, cu.vtiger_account_id, ${CHILD_COUNT_SQL('cu.id')}
@@ -891,7 +899,7 @@ export async function purgeCustomers(
         target.ids
       );
 
-      if (rows.length === 0) return { ok: true, purged: 0 };
+      if (rows.length === 0) return { ok: true as const, purged: 0 };
 
       const doomed = rows.map((row) => row.id);
       await logDeletion(connection, rows, 'PURGED', actor);
@@ -901,8 +909,13 @@ export async function purgeCustomers(
         doomed
       );
 
-      return { ok: true, purged: doomed.length };
+      purgedIds = doomed;
+      return { ok: true as const, purged: doomed.length };
     });
+
+    if (purgedIds.length > 0) await removeCustomerDocumentFolder(purgedIds);
+
+    return result;
   } catch (error) {
     console.error('[customers] purge failed', error);
     return { ok: false, error: 'Could not delete those customers. Please try again.' };
@@ -1484,15 +1497,21 @@ const TRAIL_VISIBLE =
  * customer outside the reader's scope becomes a 404 — so these readers are only ever
  * reached with an id the page already allowed.
  */
-export async function getCustomerTabCounts(
-  customerId: string
-): Promise<{ contacts: number; quotes: number; updates: number; comments: number; documents: number }> {
+export async function getCustomerTabCounts(customerId: string): Promise<{
+  contacts: number;
+  quotes: number;
+  updates: number;
+  campaigns: number;
+  comments: number;
+  documents: number;
+}> {
   await verifySession();
 
   const row = await queryOne<{
     contacts: number;
     quotes: number;
     updates: number;
+    campaigns: number;
     comments: number;
     documents: number;
   }>(
@@ -1500,15 +1519,19 @@ export async function getCustomerTabCounts(
             (SELECT COUNT(*) FROM quotes q WHERE q.customer_id = ? AND q.delete_requested_at IS NULL) AS quotes,
             (SELECT COUNT(*) FROM customer_activity ca
               WHERE ca.customer_id = ? AND ${TRAIL_VISIBLE}) AS updates,
+            (SELECT COUNT(*) FROM email_campaign_recipients r
+              JOIN email_campaigns ec ON ec.id = r.campaign_id
+              WHERE r.customer_id = ? AND ec.status IN ('sending', 'sent')) AS campaigns,
             (SELECT COUNT(*) FROM communications c WHERE c.customer_id = ?) AS comments,
-            (SELECT COUNT(*) FROM documents d WHERE d.customer_id = ?) AS documents`,
-    [customerId, customerId, customerId, customerId, customerId]
+            (SELECT COUNT(*) FROM documents d WHERE d.customer_id = ? AND d.delete_requested_at IS NULL) AS documents`,
+    [customerId, customerId, customerId, customerId, customerId, customerId]
   );
 
   return {
     contacts: Number(row?.contacts ?? 0),
     quotes: Number(row?.quotes ?? 0),
     updates: Number(row?.updates ?? 0),
+    campaigns: Number(row?.campaigns ?? 0),
     comments: Number(row?.comments ?? 0),
     documents: Number(row?.documents ?? 0),
   };
@@ -1845,18 +1868,6 @@ export async function getCustomerAddresses(customerId: string): Promise<AddressR
        FROM customer_addresses
       WHERE customer_id = ?
       ORDER BY address_type ASC, is_default DESC, postcode ASC`,
-    [customerId]
-  );
-}
-
-export async function getCustomerDocuments(customerId: string): Promise<DocumentRow[]> {
-  await verifySession();
-
-  return queryRows<DocumentRow>(
-    `SELECT id, title, document_path, storage_type, document_type, mime_type, file_size, document_expiry_date, created_at
-       FROM documents
-      WHERE customer_id = ?
-      ORDER BY (document_expiry_date IS NULL) ASC, document_expiry_date ASC, created_at DESC`,
     [customerId]
   );
 }

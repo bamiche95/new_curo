@@ -17,6 +17,7 @@ import {
   PAGE_SIZES,
   activeFilterCount,
   columnDef,
+  listReturnHref,
   queryHref,
   type CustomerColumnKey,
   type CustomerQueryState,
@@ -104,10 +105,16 @@ export function CustomerTable({
   /**
    * The picklist editors need the lookup lists, so the column definitions are built
    * here and memoised — TanStack Table v9 expects a stable `columns` reference.
+   *
+   * `listHref` is this table's own URL: every row hands it to the record it opens as
+   * `from=`, so that record's back link can restore the search, view, sort and page
+   * the row was read in (see `lib/return-to.ts`). It is a string, so the memo stays
+   * stable across renders.
    */
+  const listHref = listReturnHref(state);
   const columns = useMemo(
-    () => createCustomerColumns({ statuses, industries, owners }),
-    [statuses, industries, owners]
+    () => createCustomerColumns({ statuses, industries, owners, listHref }),
+    [statuses, industries, owners, listHref]
   );
 
   /** Every change re-runs the server query; the URL remains the source of truth. */

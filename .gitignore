@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# uploaded customer documents (see lib/document-storage.ts)
+# Kept beside the app, never in public/: every read goes through an authenticated route,
+# and a database dump on its own therefore reveals no customer paperwork.
+/private/

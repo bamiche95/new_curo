@@ -150,14 +150,16 @@ export async function getWatchlist(): Promise<Watchlist> {
         (SELECT COUNT(*) FROM documents d
            JOIN customers cu ON cu.id = d.customer_id
           WHERE cu.deleted_at IS NULL${scopeSql}
+            AND d.delete_requested_at IS NULL
             AND d.document_expiry_date IS NOT NULL
-            AND d.document_expiry_date >= CURDATE()
-            AND d.document_expiry_date <= CURDATE() + INTERVAL 30 DAY) AS expiring,
+            AND d.document_expiry_date >= NOW()
+            AND d.document_expiry_date <= NOW() + INTERVAL 30 DAY) AS expiring,
         (SELECT COUNT(*) FROM documents d
            JOIN customers cu ON cu.id = d.customer_id
           WHERE cu.deleted_at IS NULL${scopeSql}
+            AND d.delete_requested_at IS NULL
             AND d.document_expiry_date IS NOT NULL
-            AND d.document_expiry_date < CURDATE()) AS expired,
+            AND d.document_expiry_date < NOW()) AS expired,
         (SELECT COUNT(*) FROM quotes q
            JOIN customers cu ON cu.id = q.customer_id
           WHERE cu.deleted_at IS NULL AND q.delete_requested_at IS NULL${scopeSql}

@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { Pill } from '@/components/badges';
-import { daysUntil, formatDate, formatNumber } from '@/lib/format';
+import { formatNumber } from '@/lib/format';
 import { QUOTE_TONES } from '@/lib/quote-query';
 
 /**
@@ -20,6 +19,10 @@ export const ACTIVITY_TONES: Record<string, 'neutral' | 'positive' | 'warning' |
   INDUSTRY_CHANGED: 'warning',
   ADDRESS_CHANGED: 'warning',
   DOCUMENT_ADDED: 'neutral',
+  // Written when a document's title, description or expiry is saved from the record page.
+  DOCUMENT_UPDATED: 'warning',
+  // Written when a document (and its file) is deleted for good.
+  DOCUMENT_DELETED: 'danger',
   COMMENT_ADDED: 'neutral',
   COMMENT_DELETED: 'danger',
   QUOTE_CREATED: 'neutral',
@@ -86,18 +89,4 @@ export function Pager({
       </a>
     </div>
   );
-}
-
-/** Document expiry as a coloured pill (expired / expiring / plain date). */
-export function ExpiryPill({ date }: { date: Date | null }) {
-  const days = daysUntil(date);
-  if (days === null) return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
-  if (days < 0) return <Pill tone="danger">Expired {formatDate(date)}</Pill>;
-  if (days <= 30)
-    return (
-      <Pill tone="warning">
-        Expires in {days} day{days === 1 ? '' : 's'}
-      </Pill>
-    );
-  return <Pill>{formatDate(date)}</Pill>;
 }

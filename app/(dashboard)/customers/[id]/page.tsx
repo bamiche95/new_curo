@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
 import { IndustryBadge, Pill, StatusBadge } from '@/components/badges';
+import { CampaignsTab } from '@/components/customer-detail/campaigns-tab';
 import { CommentsTab } from '@/components/customer-detail/comments-tab';
 import { ContactsTab } from '@/components/customer-detail/contacts-tab';
 import { DetailsTab } from '@/components/customer-detail/details-tab';
@@ -13,18 +14,19 @@ import { QuotesTab } from '@/components/customer-detail/quotes-tab';
 import { CustomerTabs, tabKey } from '@/components/customer-detail/tabs';
 import { UpdatesTab } from '@/components/customer-detail/updates-tab';
 import { verifySession } from '@/lib/auth/dal';
+import { getCustomerCampaigns } from '@/lib/data/campaigns';
 import {
   getCustomer,
   getCustomerActivity,
   getCustomerAddresses,
   getCustomerCommunications,
   getCustomerContacts,
-  getCustomerDocuments,
   getCustomerQuotes,
   getCustomerTabCounts,
   getLookupOptions,
   getMentionablePeople,
 } from '@/lib/data/customers';
+import { getCustomerDocuments } from '@/lib/data/documents';
 import {
   getCustomerTransportState,
   getCustomerJobRequests,
@@ -32,6 +34,7 @@ import {
   getTransportJobRequestOptions,
 } from '@/lib/data/job-requests';
 import { formatNumber } from '@/lib/format';
+import { fromParam, returnLabel, withFrom } from '@/lib/return-to';
 
 export const metadata: Metadata = {
   title: 'Customer',
@@ -41,6 +44,8 @@ type SearchParams = {
   tab?: string | string[];
   page?: string | string[];
   activityPage?: string | string[];
+  /** The customers table this record was opened from, so Back can restore it. */
+  from?: string | string[];
 };
 
 function firstValue(value: string | string[] | undefined): string {
@@ -143,6 +148,9 @@ export default async function CustomerDetailPage({
 
   const query = await searchParams;
   const tab = tabKey(query.tab);
+  // The table this record was opened from, filters and all. Validated, so the Back
+  // link can only ever point back into one of this app's lists.
+  const from = fromParam(query.from);
 
   const counts = await getCustomerTabCounts(id);
 
@@ -191,8 +199,11 @@ export default async function CustomerDetailPage({
       <UpdatesTab
         customerId={id}
         activity={await getCustomerActivity(id, { page: pageNumber(query.activityPage) })}
+        from={from}
       />
     );
+  } else if (tab === 'campaigns') {
+    content = <CampaignsTab customerId={id} campaigns={await getCustomerCampaigns(id)} />;
   } else if (tab === 'comments') {
     const timelinePage = pageNumber(query.page);
     const [communications, contacts, people] = await Promise.all([
@@ -208,10 +219,17 @@ export default async function CustomerDetailPage({
         people={people}
         page={timelinePage}
         viewerId={user.id}
+        from={from}
       />
     );
   } else {
-    content = <DocumentsTab documents={await getCustomerDocuments(id)} />;
+    content = (
+      <DocumentsTab
+        customerId={id}
+        documents={await getCustomerDocuments(id)}
+        from={from}
+      />
+    );
   }
 
   return (
@@ -236,10 +254,10 @@ export default async function CustomerDetailPage({
       ) : null}
 
       <Link
-        href="/customers"
+        href={from || '/customers'}
         className="inline-flex items-center gap-1 text-sm text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-50"
       >
-        <span aria-hidden>←</span> Back to customers
+        <span aria-hidden>←</span> {returnLabel(from) ?? 'Back to customers'}
       </Link>
 
       <div className="rounded-2xl border border-zinc-200/80 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
@@ -252,7 +270,7 @@ export default async function CustomerDetailPage({
             </div>
 
             <Link
-              href={`/customers/${customer.id}/edit`}
+              href={withFrom(`/customers/${customer.id}/edit`, from)}
               className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
             >
               <PencilIcon /> Edit customer
@@ -316,7 +334,7 @@ export default async function CustomerDetailPage({
         </div>
 
         <div className="border-t border-zinc-200/80 dark:border-zinc-800">
-          <CustomerTabs customerId={customer.id} active={tab} counts={counts} />
+          <CustomerTabs customerId={customer.id} active={tab} counts={counts} from={from} />
         </div>
       </div>
 

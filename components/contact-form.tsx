@@ -10,6 +10,7 @@ import {
   type ContactFormState,
 } from '@/lib/contact-actions';
 import type { ContactOption } from '@/lib/data/types';
+import { withFrom } from '@/lib/return-to';
 
 const initialState: ContactFormState = {};
 
@@ -85,12 +86,15 @@ export function ContactForm({
   contactId,
   values,
   customer,
+  from = '',
 }: {
   mode: 'create' | 'edit';
   contactId?: string;
   values: ContactFormValues;
   /** The attached customer (edit) or a pre-selected one (create). */
   customer: ContactOption | null;
+  /** The contacts table this contact was opened from, so Cancel hands it back. */
+  from?: string;
 }) {
   const formAction = mode === 'create' ? createContactAction : updateContactAction;
   const [state, action, pending] = useActionState<ContactFormState, FormData>(formAction, initialState);
@@ -141,7 +145,7 @@ export function ContactForm({
           {pending ? (mode === 'create' ? 'Creating…' : 'Saving…') : mode === 'create' ? 'Create contact' : 'Save changes'}
         </button>
         <Link
-          href={contactId ? `/contacts/${contactId}` : '/contacts'}
+          href={withFrom(contactId ? `/contacts/${contactId}` : '/contacts', from)}
           className="text-sm text-zinc-600 underline dark:text-zinc-400"
         >
           Cancel

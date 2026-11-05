@@ -145,8 +145,9 @@ markup and styling stay Tailwind):
   with the account already selected, each row opens the quote's record (`/quotes/[id]`) with a **Print** link
   straight to the document — and every row carries a
   checkbox so a selection can be deleted — outright by an administrator, or *marked for deletion* by anyone else
-  (see [Deleting quotes](#deleting-quotes)) — while Documents are
-  read-only for now, and **Jobs** is a placeholder until that module exists.
+  (see [Deleting quotes](#deleting-quotes)) — while **Documents** is the customer's file library: upload,
+  preview in place, download, edit and mark for deletion (see [Documents](#documents)), and **Jobs** is a
+  placeholder until that module exists.
 - **Saved views** live in `user_saved_views` — columns, filters, sort and page size per user. A view
   flagged `is_default` loads automatically when `/customers` is opened with no state of your own.
   Views are private to their owner and names are unique per user + entity. Sorting stays yours: while
@@ -261,6 +262,70 @@ selection:
 - **The hidden rule is exactly one predicate**: `quotes.delete_requested_at IS NULL`. Bulks are capped at 500 ids
   (`MAX_BATCH`), every argument is treated as an untrusted POST body, and the role check is re-done in the data
   layer — the page's 404 cannot stop a direct POST.
+
+### Documents
+
+Every customer has a **Documents** tab (`/customers/[id]?tab=documents`), and every document has a record page of
+its own. A document is one row in `documents` plus one file on the server; only the row is ever queried, and the
+file is only ever read through this app.
+
+- **Upload** — *Add document* on the tab opens a modal: the file, a title, an optional description and an expiry.
+  Up to **25 MB**, and only the types in `lib/document-file.ts`: PDF, Word, Excel, PowerPoint, OpenDocument, RTF,
+  CSV, plain text, PNG, JPEG, GIF and WebP. The extension decides the stored MIME type (a browser's guess is
+  routinely empty on Windows), the size is checked again after the bytes are read, and the form refuses an
+  oversized file before it sends it, so the reader gets a sentence rather than a framework error.
+- **The two numbers in `next.config.ts` that an upload has to pass** — both are **26 MB**, one megabyte above the
+  25 MB rule, for two different reasons:
+  - `experimental.serverActions.bodySizeLimit` replaces Next's 1 MB default for action bodies. It counts the
+    **raw** multipart body — boundaries, part headers, the text fields — so setting it to exactly 25 MB would
+    refuse a 25 MB file before `lib/document-actions.ts` could answer. Without it, every upload fails with
+    `Body exceeded 1 MB limit` and a 413.
+  - `experimental.proxyClientMaxBodySize` replaces the 10 MB default. Because `proxy.ts` matches every non-static
+    path, Next tees the request body for the proxy and for the route and **truncates both copies** at this size —
+    an upload above it reaches the action as a cut-off multipart body and fails as a parse error. It is the Next 16
+    name for what used to be `middlewareClientMaxBodySize`.
+  Both are read at build time: after changing either, `npm run build` and restart, then check what the server
+  actually loaded with
+  `node -e "console.log(require('./.next/required-server-files.json').config.experimental)"` — it should print
+  `bodySizeLimit: '26mb'` and `proxyClientMaxBodySize: 27262976`. If the app runs behind IIS, also confirm
+  `system.webServer/security/requestFiltering/maxAllowedContentLength` is at least 26 MB (the default 30 MB is
+  fine) and, for a proxy in front, that its own limit (`client_max_body_size` for nginx) is not lower.
+- **Where the files live** — `<app root>/private/customer-documents/<customer_id>/<uuid>.<ext>`, i.e. beside
+  `app/` and `node_modules/`, in a folder that is git-ignored and that Next never serves. `DOCUMENT_STORAGE_ROOT`
+  overrides the root for the one deployment that starts the app from somewhere else. The file name on disk is a
+  uuid, so two `invoice.pdf` uploads cannot collide, and the name the reader typed stays in `original_name`.
+- **Reading a file** — `/api/documents/[id]/file` is the only way in: it re-checks the session and the customer's
+  scope (the same `customerScopeOf`, so a file cannot be reached sideways from a hidden customer) and is the one
+  place a storage key becomes a path — a key that is not `<uuid>/<uuid>.<ext>`, or that resolves outside the root,
+  is refused. `Content-Disposition` is `inline` only for PDF, images and plain text; everything else is an
+  attachment, and every response carries `nosniff` plus `Content-Security-Policy: default-src 'none'; sandbox`, so
+  a file whose bytes disagree with its extension cannot run anything on this origin. `?download=1` forces the
+  attachment, `?preview=1` shows an administrator a document that is marked for deletion.
+- **Previews** — clicking a document's title on the tab opens it in a dialog (PDF or image in place, a download
+  link for anything else); the record page shows the whole file, its facts and its description, and is where it
+  is edited.
+- **Expiry, to the hour** — `document_expiry_date` is a `DATETIME` (it was a `DATE`), so a certificate that runs
+  out at 16:00 is a different thing from one that runs out at 09:00. The form uses a `datetime-local` field and a
+  *Does not expire* checkbox (`NULL`); the value is stored and compared as **local wall-clock time** — nothing here
+  calls `toISOString()`, which would shift it by the machine's offset twice. The pill counts in days and hours
+  ("in 2 days 4 hrs", "3 hrs ago"), and the dashboard's two counters use `NOW()` rather than `CURDATE()`.
+- **Deleting a document** — the quotes' three stages, with one deliberate difference: the customer's
+  **Documents** tab only ever **marks** a document for deletion (`delete_requested_at` /
+  `delete_requested_by`) — for administrators too, so the button reads *Mark for delete* for everyone. A
+  document and its file are destroyed in exactly one place, `/documents/to-be-deleted`, where an administrator
+  either **deletes permanently** (the row and the file) or **refuses**, which clears the flag and brings it
+  back. That way nothing can disappear without a `REQUESTED` row behind it, and every irreversible step is
+  taken on the screen that shows the request. All three stages are written to `document_deletion_log`, which
+  carries no foreign keys so a `DELETED` row outlives the document, its customer and the person who asked. A
+  marked document is hidden by the one predicate `documents.delete_requested_at IS NULL`: the tab, the tab
+  badge and the dashboard counters all apply it, and `/documents/<id>` 404s except for an administrator
+  previewing it. The quotes tab is the exception — there an administrator's **Delete** removes a quote
+  outright, because `deleteQuotes()` has no mark filter ([Deleting quotes](#deleting-quotes)).
+- **Purging a customer takes the files too** — `purgeCustomers()` deletes the rows inside its transaction (the
+  documents cascade with the customer) and only then, once the commit has happened, removes the customer's whole
+  folder with one `rm -r`. Deleting inside the transaction would destroy the bytes of a purge that then rolled
+  back; a folder that was never there is not an error.
+
 
 ### The quote builder
 
@@ -491,10 +556,10 @@ instead, and the chrome-free `(print)` layout gets none of it.
 - The **top bar** carries the brand, the three lists opened most often — **Customers**, **Contacts**
   and **Quotes** — and, on the right, the signed-in user and sign out.
 - The **sidebar** is the navigation menu for everything else: **Dashboard**, **Reports**,
-  **Settings** and **Account**, plus the divider-headed, administrator-only **To be deleted** and
-  **Archived** links. A toggle in the top bar folds it to an icon rail on desktop; below `md` it
-  becomes an off-canvas drawer (with a backdrop, closed by Escape or a link) opened from the
-  hamburger.
+  **Settings** and **Account**, plus the divider-headed, administrator-only **To be deleted**,
+  **Documents to delete** and **Archived** links. A toggle in the top bar folds it to an icon rail on
+  desktop; below `md` it becomes an off-canvas drawer (with a backdrop, closed by Escape or a link)
+  opened from the hamburger.
 - The current page is marked `aria-current="page"` on its link wherever that link appears, in both
   the top bar and the sidebar — the path is the single source of truth, so no link carries its own
   active flag.
@@ -516,7 +581,9 @@ Component, and there is no chart library in the dependency list.
 - **Top industries** is a horizontal bar chart (a bar per row, sized against the largest), because
   industry names are long enough that a bar chart reads better than a pie. Its rows are links to
   `/customers?industry=<id>`, so it is still clickable without JavaScript.
-- The watchlist and the recent communications list below them are unchanged.
+- The watchlist and the recent communications list below them are unchanged. Its two document counters count
+  from `NOW()` at hour precision, so a certificate lapses when it actually does rather than at midnight, and they
+  skip documents marked for deletion — see [Documents](#documents).
 
 ### Screens
 
@@ -526,7 +593,7 @@ Component, and there is no chart library in the dependency list.
 | `/dashboard` | Tinted counters (customers, contacts, communications, the last 30 days), a donut of customers by status and a bar chart of the top industries — both plain SVG, no chart library — a compliance/pipeline watchlist, and the 10 most recent communications. See [Dashboard](#dashboard) |
 | `/customers` | Flexible data table (TanStack Table v9): per-column filters, sortable headers, whole-row click-through, column picker, bulk archive and per-user saved views |
 | `/customers/new` | Create a customer (shared form; the account number is allocated automatically) |
-| `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents |
+| `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents (upload, preview, download, mark for deletion) |
 | `/customers/[id]/edit` | Edit the customer and its primary address with the same form |
 | `/customers/archived` | **Administrators only**: review archived customers, restore them or delete them permanently |
 | `/contacts` | Contacts table (same registry as `/customers`): per-column filters, sortable headers, whole-row click-through, column picker and a checkbox column with bulk delete — every row shows the customer it is attached to |
@@ -539,6 +606,9 @@ Component, and there is no chart library in the dependency list.
 | `/quotes/[id]/edit` | Edit the quote with the same builder the create screen uses, opened on the stored row and its line items; saving keeps the `quote_no`, writes what changed to the quote's own Updates tab, and lands back on the record |
 | `/quotes/[id]/print` | The quote as a printable document, in its own chrome-free `(print)` layout — the reprint of exactly what was sent, with print/save-as-PDF through the browser. A quote marked for deletion 404s except for an administrator previewing it from `/quotes/to-be-deleted` (`?preview=1`) |
 | `/quotes/to-be-deleted` | **Administrators only**: review the quotes marked for deletion — delete them permanently or refuse the request — and see the most recent permanent deletions |
+| `/documents/[id]` | One document's record: the file itself (PDF and images in place, otherwise a download), its facts (uploaded name, size, type, who filed it, expiry to the hour) and its description, with Edit and Download. `?updated=1` confirms a save; `?preview=1` lets an administrator look at a document marked for deletion |
+| `/documents/[id]/edit` | Edit the document's title, description and expiry. The file itself cannot be replaced — a different file is a different document |
+| `/documents/to-be-deleted` | **Administrators only**: review the documents marked for deletion — delete them permanently (row and file) or refuse the request — and see the most recent permanent deletions |
 | `/settings` | Settings hub: a styled card per area of reference data — Industries, **Customer statuses** and **Users** (administrators only) are live, **Customer access** (administrators only) sits with them, and Quote types, Quote catalogue and Assignment groups are badged **Coming soon** until their pages exist |
 | `/settings/industries` | The industry picklist: sort order, active flag, and how many live customers hold each value. Anyone can add one; only an administrator can change, switch off or remove one |
 | `/settings/customer-statuses` | The customer status picklist: code, name, the badge colour, sort order and how many live customers hold each value. Anyone can add one (colour included); only an administrator can change, switch off or remove one |
@@ -549,6 +619,7 @@ Component, and there is no chart library in the dependency list.
 | `/reports/print` | A report as a printable page, in the chrome-free `(print)` layout, with the filters written out and Print/save-as-PDF through the browser |
 | `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me` | JSON endpoints |
 | `GET /api/reports/export` | The report as a CSV download (`Content-Disposition: attachment`), every matching row up to 50,000 |
+| `GET /api/documents/[id]/file` | A stored customer document — the only way to the bytes. Re-checks the session and the customer's scope, serves PDF/images/plain text inline and everything else as an attachment, with `nosniff` and `default-src 'none'; sandbox`. `?download=1` forces the download; `?preview=1` is an administrator looking at a document marked for deletion |
 
 Every route except `/login` and `POST /api/auth/login` requires a valid session.
 
@@ -652,13 +723,14 @@ itself: the customers table still shows a count of *its* rows, and nothing in th
 | `quote_items` | One line per quote (`line_no`, `item_type` = `PRODUCT`/`SERVICE`/`FREE`, `product_id` *or* `service_id`, `item_name`, `description`, the layout's cells in `columns` JSON, quantity, unit price, discounts, `line_total`) — empty until a quote is raised here, see below |
 | `number_sequences` | The business numbers the app allocates: one row per series (`name`, `prefix`, `next_value`) — `quote_no` is seeded at `RM` + 3000 |
 | `customer_addresses` | Addresses per customer (`BILLING` / `DELIVERY` / `SITE`, `is_default`, `county`, `source` = `VTIGER`/`MANUAL`) |
-| `documents` | Documents per customer — `storage_type` is `FILE` (path) or `URL` (link), plus optional `document_expiry_date` |
+| `documents` | Documents per customer — the metadata the Documents tab shows in `title` / `description`, the private storage key in `document_path` (`<customer_id>/<uuid>.<ext>`) with `original_name` beside it, `storage_type` = `FILE` (path) or `URL` (legacy link), `mime_type` / `file_size` / `document_type` (= the extension, `PDF`, `DOCX`), `document_expiry_date` as a **DATETIME** (NULL = never expires) and the mark-for-delete pair `delete_requested_at` / `delete_requested_by` — see [Documents](#documents) |
 | `customer_activity` | Audit trail: action, entity, field name, old/new value, actor, description |
 | `communication_mentions` | Tags on a comment: `contact_id` (a contact of the customer) **or** `user_id` (a colleague), never both — written only by `addCustomerComment`, because MySQL refuses a `CHECK` on a column carrying a foreign-key action and both targets cascade |
 | `assignment_groups` | Customer owner groups from Vtiger (`vtiger_group_id`; `is_active = 0` for "Delete" style groups) |
 | `assignment_group_members` | Which users belong to a group (`source` = `VTIGER`/`MANUAL`) |
 | `customer_deletion_log` | Archive / restore / permanent-delete trail (`ARCHIVED`, `RESTORED`, `PURGED`) with the child counts — no FKs, so it outlives the customer and the actor |
 | `quote_deletion_log` | Quote mark / refusal / permanent-delete trail (`REQUESTED`, `REQUEST_DENIED`, `DELETED`) with a snapshot of the quote, its customer and its line count — no FKs, so a `DELETED` row outlives the quote and the actor |
+| `document_deletion_log` | Document mark / refusal / permanent-delete trail (`REQUESTED`, `REQUEST_DENIED`, `DELETED`) with a snapshot of the document's title, uploaded name, type and size plus its customer — no FKs, so a `DELETED` row outlives the document, the file and the actor |
 | `user_access_changes` | Customer-visibility trail: who changed whose scope, from `all` to `restricted` or back, and when. Written in the same transaction as the `users` update and never edited; the account name is joined live, the actor name is snapshotted — see [Customer access](#customer-access) |
 
 `customers` gained two nullable columns so each customer holds **one status and one industry**:
@@ -720,8 +792,11 @@ which is where a future import has to read it from. What the backfill does do is
 `RM3000` — Vtiger's highest number is `RM2155`, and the 21 legacy values without an `RM` prefix and the one `QUO1`
 are left untouched — after asserting that no stored number already reaches into that range.
 
-Uploaded documents should live in a git-ignored `private/customer-documents/<customer_id>/` folder and
-be served through an authenticated route — never from `public/`.
+Uploaded documents live in a git-ignored `private/customer-documents/<customer_id>/<uuid>.<ext>` folder beside
+`app/` — never in `public/` — and are served only through `GET /api/documents/[id]/file`, which checks the session
+and the customer's scope on every request. `npm run db:migrate-documents` creates the columns and the log that
+feature needs; see [Documents](#documents) for the limits (25 MB, an allow-list of types) and for what a purge
+does to the folder.
 
 ### Database scripts
 
@@ -737,6 +812,7 @@ be served through an authenticated route — never from `public/`.
 | `npm run db:migrate-catalogue` | Idempotently create the quote catalogue — `products`, `services`, `quote_items`, `number_sequences` — and the extra `quotes` columns, then seed the `quote_no` sequence at RM3000 (reads `scripts/sql/004_quote_catalogue.sql`) |
 | `npm run db:migrate-quote-builder` | Idempotently add what the quote builder stores — `quote_types.layout`, `quote_items.columns` and `quotes.document_heading` / `greeting` / `site_address` (reads `scripts/sql/005_quote_builder.sql`) |
 | `npm run db:migrate-quote-deletion` | Idempotently add quote deletion — `quotes.delete_requested_at` / `delete_requested_by` (with their index and foreign key) and `quote_deletion_log` (reads `scripts/sql/006_quote_deletion.sql`) |
+| `npm run db:migrate-documents` | Idempotently add real document uploads — `documents.original_name` / `description`, `document_expiry_date` as a `DATETIME`, the mark-for-delete pair (with their index and foreign key) and `document_deletion_log` (reads `scripts/sql/013_documents.sql`) |
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |

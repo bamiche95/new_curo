@@ -8,6 +8,7 @@ import type { ListTableFeatureSet } from '@/components/table/table-config';
 import { CONTACT_COLUMNS, type ContactColumnKey } from '@/lib/contact-query';
 import type { ContactTableRow } from '@/lib/data/types';
 import { contactName } from '@/lib/mentions';
+import { withFrom } from '@/lib/return-to';
 
 /**
  * Cell renderers, one per registry key.
@@ -17,20 +18,26 @@ import { contactName } from '@/lib/mentions';
  * right-click and open-in-new-tab all still work) — exactly like the customers
  * table. The Account cell is a second real link to the customer the contact is
  * attached to; `relative z-10` keeps it above the row-wide overlay.
+ *
+ * `listHref` is the contacts table's own URL, handed to both links so the record
+ * they open can offer the way back to this exact list (see `lib/return-to.ts`).
  */
-const CELLS: Record<ContactColumnKey, (row: ContactTableRow) => ReactNode> = {
-  name: (row) => (
+const CELLS: Record<
+  ContactColumnKey,
+  (row: ContactTableRow, listHref: string) => ReactNode
+> = {
+  name: (row, listHref) => (
     <Link
-      href={`/contacts/${row.id}`}
+      href={withFrom(`/contacts/${row.id}`, listHref)}
       aria-label={`Open ${contactName(row)}`}
       className="font-medium text-zinc-900 underline-offset-2 after:absolute after:inset-0 hover:underline dark:text-zinc-100"
     >
       {contactName(row)}
     </Link>
   ),
-  account: (row) => (
+  account: (row, listHref) => (
     <Link
-      href={`/customers/${row.customer_id}`}
+      href={withFrom(`/customers/${row.customer_id}`, listHref)}
       aria-label={`Open customer ${row.customer_name}`}
       className="relative z-10 text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-200"
     >
@@ -62,13 +69,17 @@ const ACCESSORS: Record<ContactColumnKey, keyof ContactTableRow> = {
 };
 
 /**
- * The column definitions. Unlike the customers table this needs no lookups, so it is
- * built once at module scope — a stable reference is all TanStack Table v9 asks for.
+ * The column definitions. Unlike the customers table this needs no lookups, but it
+ * does need the table's URL so its two record links can carry `from=`; the caller
+ * memoises on that string, which keeps the reference stable for TanStack Table v9.
  */
-export const CONTACT_TABLE_COLUMNS: ColumnDef<ListTableFeatureSet, ContactTableRow>[] =
-  CONTACT_COLUMNS.map((column) => ({
+export function createContactColumns(
+  listHref: string
+): ColumnDef<ListTableFeatureSet, ContactTableRow>[] {
+  return CONTACT_COLUMNS.map((column) => ({
     id: column.key,
     accessorFn: (row: ContactTableRow) => row[ACCESSORS[column.key]],
     header: column.label,
-    cell: (context) => CELLS[column.key](context.row.original),
+    cell: (context) => CELLS[column.key](context.row.original, listHref),
   }));
+}

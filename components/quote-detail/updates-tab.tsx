@@ -1,5 +1,6 @@
 import { ActivityList } from '@/components/activity-list';
 import type { ActivityRow, PagedResult } from '@/lib/data/types';
+import { withFrom } from '@/lib/return-to';
 
 /**
  * The quote's own history: when it was raised, every save since, and each field those
@@ -11,15 +12,20 @@ import type { ActivityRow, PagedResult } from '@/lib/data/types';
 export function QuoteUpdatesTab({
   quoteId,
   activity,
+  from = '',
 }: {
   quoteId: string;
   activity: PagedResult<ActivityRow>;
+  /** The quotes table this quote was opened from; paging keeps it. */
+  from?: string;
 }) {
   return (
     <ActivityList
       title="Updates"
       activity={activity}
-      hrefFor={(page) => `/quotes/${quoteId}?tab=updates&activityPage=${page}`}
+      hrefFor={(page) =>
+        withFrom(`/quotes/${quoteId}?tab=updates&activityPage=${page}`, from)
+      }
     />
   );
 }

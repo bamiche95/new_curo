@@ -14,6 +14,7 @@ import {
   type QuoteInput,
 } from '@/lib/data/quotes';
 import type { CatalogueItemOption, QuoteCustomerContext } from '@/lib/data/types';
+import { fromParam, withFrom } from '@/lib/return-to';
 
 /**
  * The create form's result, consumed by `useActionState`. Every field is held in
@@ -102,7 +103,11 @@ export async function updateQuoteAction(
   for (const customerId of result.customerIds) revalidatePath(`/customers/${customerId}`);
 
   // `redirect` throws a control-flow exception, so it stays outside any try/catch.
-  redirect(`/quotes/${result.id}?updated=1`);
+  // `from` is the quotes table the editor was opened from; validated, so a crafted
+  // form cannot steer the redirect anywhere but one of this app's lists.
+  const requestedFrom = formData.get('from');
+  const from = fromParam(typeof requestedFrom === 'string' ? requestedFrom : undefined);
+  redirect(withFrom(`/quotes/${result.id}?updated=1`, from));
 }
 
 /**

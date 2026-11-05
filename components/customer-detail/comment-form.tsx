@@ -7,6 +7,7 @@ import type { KeyboardEvent } from 'react';
 
 import { addCommentAction, type CommentFormState } from '@/lib/customer-actions';
 import { buildMentionOptions, mentionAt, type MentionOption } from '@/lib/mentions';
+import { withFrom } from '@/lib/return-to';
 import type { ContactRow } from '@/lib/data/types';
 
 const initialState: CommentFormState = {};
@@ -37,12 +38,15 @@ export function CommentForm({
   contacts,
   people,
   page,
+  from = '',
 }: {
   customerId: string;
   contacts: ContactRow[];
   people: { id: string; name: string }[];
   /** The page the timeline is on — a new comment makes page 1 the interesting one. */
   page: number;
+  /** The customers table this record was opened from; the jump to page 1 keeps it. */
+  from?: string;
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState<CommentFormState, FormData>(
@@ -96,8 +100,10 @@ export function CommentForm({
 
   // A saved comment is a new row at the top of page 1, so show that page.
   useEffect(() => {
-    if (state.success && page > 1) router.replace(`/customers/${customerId}?tab=comments`);
-  }, [state, page, customerId, router]);
+    if (state.success && page > 1) {
+      router.replace(withFrom(`/customers/${customerId}?tab=comments`, from));
+    }
+  }, [state, page, customerId, router, from]);
 
   const insert = (option: MentionOption) => {
     const textarea = textareaRef.current;

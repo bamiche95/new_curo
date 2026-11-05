@@ -10,6 +10,7 @@ import type { ListTableFeatureSet } from '@/components/table/table-config';
 import { CUSTOMER_COLUMNS, CELL_EDIT_LABELS, CELL_EDIT_VALUES, type CustomerColumnKey } from '@/lib/customer-query';
 import type { CustomerTableRow, LookupOption } from '@/lib/data/types';
 import { formatNumber } from '@/lib/format';
+import { withFrom } from '@/lib/return-to';
 
 
 /**
@@ -38,10 +39,10 @@ function AssigneeCell({ row }: { row: CustomerTableRow }) {
   return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
 }
 
-const CELLS: Record<CustomerColumnKey, (row: CustomerTableRow) => ReactNode> = {
-  name: (row) => (
+const CELLS: Record<CustomerColumnKey, (row: CustomerTableRow, listHref: string) => ReactNode> = {
+  name: (row, listHref) => (
     <Link
-      href={`/customers/${row.id}`}
+      href={withFrom(`/customers/${row.id}`, listHref)}
       aria-label={`Open ${row.name}`}
       className="font-medium text-zinc-900 underline-offset-2 after:absolute after:inset-0 hover:underline dark:text-zinc-100"
     >
@@ -100,6 +101,12 @@ export type CustomerCellOptions = {
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /**
+   * The table's own URL, so a row opens its record with a way back to exactly this
+   * table (search, view, sort, page) — see `lib/return-to.ts`. Empty when nothing
+   * has been narrowed, which leaves the links bare.
+   */
+  listHref: string;
 };
 
 /**
@@ -116,7 +123,7 @@ export function createCustomerColumns(
     header: column.label,
     cell: (context) => {
       const row = context.row.original;
-      const display = CELLS[column.key](row);
+      const display = CELLS[column.key](row, options.listHref);
       const { edit } = column;
       if (!edit) return display;
 

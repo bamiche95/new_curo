@@ -4,6 +4,13 @@ import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 
+/** The three modal widths, as the class strings Tailwind can see at build time. */
+const WIDTHS = {
+  md: 'w-[min(40rem,calc(100vw-2rem))]',
+  lg: 'w-[min(56rem,calc(100vw-2rem))]',
+  xl: 'w-[min(72rem,calc(100vw-2rem))]',
+} as const;
+
 /**
  * A modal built on the native `<dialog>` element.
  *
@@ -20,11 +27,17 @@ export function Dialog({
   description,
   onClose,
   children,
+  width = 'md',
 }: {
   title: string;
   description?: string;
   onClose: () => void;
   children: ReactNode;
+  /**
+   * How wide the modal opens. `md` fits a form, `lg` a table, `xl` a previewed file —
+   * the smallest that does the job, because a dialog is a detour, not a page.
+   */
+  width?: 'md' | 'lg' | 'xl';
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -44,7 +57,7 @@ export function Dialog({
         if (event.target === dialogRef.current) onClose();
       }}
       aria-labelledby={titleId}
-      className="crm-dialog m-auto max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border p-0 text-zinc-900 dark:text-zinc-50"
+      className={`crm-dialog m-auto max-h-[calc(100dvh-2rem)] ${WIDTHS[width]} overflow-y-auto rounded-2xl border p-0 text-zinc-900 dark:text-zinc-50`}
     >
       <div>
         <div className="crm-dialog-heading relative border-b px-6 py-5 pr-16">

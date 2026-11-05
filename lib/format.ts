@@ -24,7 +24,10 @@ export function formatDateTime(value: Date | string | null | undefined): string 
   return dateTimeFormatter.format(date);
 }
 
-/** For DATE-only columns (quote_date, valid_until, document_expiry_date). */
+/**
+ * For DATE-only columns (`quote_date`, `valid_until`). A document's expiry carries an
+ * hour, so it is rendered through `lib/document-expiry.ts` and `formatDateTime` instead.
+ */
 export function formatDate(value: Date | string | null | undefined): string {
   if (!value) return '—';
   const date = value instanceof Date ? value : new Date(value);
@@ -42,16 +45,6 @@ export function formatMoney(value: string | number | null | undefined, currency 
   const amount = typeof value === 'number' ? value : Number(value);
   if (Number.isNaN(amount)) return '—';
   return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-}
-
-/** Whole days from today until `value` (negative when in the past). */
-export function daysUntil(value: Date | string | null | undefined): number | null {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  return Math.round((date.getTime() - startOfToday.getTime()) / 86_400_000);
 }
 
 /** Uploaded file sizes, e.g. `12 KB`. */

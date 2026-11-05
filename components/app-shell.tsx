@@ -7,10 +7,12 @@ import {
   Archive,
   ContactRound,
   FileBarChart,
+  FileMinus,
   FileText,
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -41,6 +43,7 @@ const PRIMARY_LINKS: NavItem[] = [
 const SIDEBAR_LINKS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/reports', label: 'Reports', icon: FileBarChart },
+  { href: '/campaigns', label: 'Campaigns', icon: Mail },
   { href: '/settings', label: 'Settings', icon: Settings2 },
   { href: '/account/password', label: 'Account', icon: KeyRound },
 ];
@@ -48,6 +51,7 @@ const SIDEBAR_LINKS: NavItem[] = [
 /** Appended to the sidebar for administrators only, under a divider. */
 const ADMIN_LINKS: NavItem[] = [
   { href: '/quotes/to-be-deleted', label: 'To be deleted', icon: Trash2 },
+  { href: '/documents/to-be-deleted', label: 'Documents to delete', icon: FileMinus },
   { href: '/customers/archived', label: 'Archived', icon: Archive },
 ];
 

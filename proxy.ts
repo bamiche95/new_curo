@@ -17,9 +17,24 @@ import {
 } from '@/lib/auth/session';
 
 /** Route prefixes reachable without a session. */
-const PUBLIC_PAGE_PREFIXES = ['/login'];
-// Clearing a stale cookie has to work precisely when the session is *not* valid.
-const PUBLIC_API_PREFIXES = ['/api/auth/login', '/api/internal', STALE_SESSION_CLEAR_PATH];
+const PUBLIC_PAGE_PREFIXES = ['/login', '/unsubscribe'];
+/**
+ * Public pages that a signed-in visitor must still be able to open.
+ *
+ * The login page bounces a signed-in user to the dashboard, which is right. An
+ * unsubscribe link is different: it is clicked from an email, and the person clicking
+ * may well be signed in — sending them to the dashboard would silently ignore the one
+ * thing they asked for.
+ */
+const SESSION_AGNOSTIC_PAGES = ['/unsubscribe'];
+// Clearing a stale cookie has to work precisely when the session is *not* valid, and a
+// provider's webhook and an unsubscribe link are by definition clicked from an email.
+const PUBLIC_API_PREFIXES = [
+  '/api/auth/login',
+  '/api/internal',
+  '/api/webhooks/brevo',
+  STALE_SESSION_CLEAR_PATH,
+];
 
 function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
@@ -49,7 +64,7 @@ export default async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (isAuthenticated && isPublicPage) {
+  if (isAuthenticated && isPublicPage && !matchesPrefix(pathname, SESSION_AGNOSTIC_PAGES)) {
     return NextResponse.redirect(new URL('/dashboard', request.url));
   }
 

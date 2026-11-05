@@ -19,6 +19,7 @@ import {
   type QuoteFormState,
 } from '@/lib/quote-actions';
 import type { ContactOption, QuoteContactOption, QuoteCustomerContext, QuoteTypeOption } from '@/lib/data/types';
+import { withFrom } from '@/lib/return-to';
 
 const initialState: QuoteFormState = {};
 
@@ -110,6 +111,7 @@ export function QuoteForm({
   quoteId,
   quoteNo,
   values,
+  from = '',
 }: {
   /** The customer from `?customer=<id>`, or null when the form opens empty. */
   customer: ContactOption | null;
@@ -132,6 +134,11 @@ export function QuoteForm({
   quoteNo?: string | null;
   /** The stored values; only the edit screen passes them. */
   values?: QuoteFormValues;
+  /**
+   * The quotes table this quote was opened from. It opens on the quote and is posted
+   * back, so Cancel and the save redirect both keep the way back (see `lib/return-to.ts`).
+   */
+  from?: string;
 }) {
   const [state, formAction, pending] = useActionState<QuoteFormState, FormData>(
     mode === 'edit' ? updateQuoteAction : createQuoteAction,
@@ -230,6 +237,7 @@ export function QuoteForm({
   return (
     <form action={formAction} className="space-y-4">
       {quoteId ? <input type="hidden" name="id" value={quoteId} /> : null}
+      {from ? <input type="hidden" name="from" value={from} /> : null}
 
       {state.error ? (
         <p
@@ -531,7 +539,7 @@ export function QuoteForm({
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Link
-          href={quoteId ? `/quotes/${quoteId}` : '/quotes'}
+          href={withFrom(quoteId ? `/quotes/${quoteId}` : '/quotes', from)}
           className="crm-secondary-button rounded-lg border px-4 py-2 text-sm font-medium transition"
         >
           Cancel

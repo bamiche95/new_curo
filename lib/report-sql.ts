@@ -594,3 +594,149 @@ export function describeReport(state: ReportQueryState): string {
   return `${subject} by ${grouped}`;
 }
 
+/* --------------------------------------------------------------- recipients */
+
+/**
+ * How many addresses one campaign may hold.
+ *
+ * A campaign is a mailing, not a database dump: past this point the send is refused
+ * with a readable message rather than handed to the provider, because a mistake in a
+ * report's filters would otherwise mail an entire address book in one click.
+ */
+export const MAX_CAMPAIGN_RECIPIENTS = 5_000;
+
+/** One address a campaign would go to, with the identity it was reached through. */
+export type ReportRecipientRow = {
+  email: string;
+  /** The person or account name, for the provider's FIRSTNAME/COMPANY attributes. */
+  name: string | null;
+  customer_id: string | null;
+  contact_id: string | null;
+  /** `subscribed` / `unsubscribed` / `bounced` when this address is on the consent list. */
+  subscription_status: string | null;
+};
+
+export type BuiltRecipients =
+  | {
+      ok: true;
+      /** Selects the rows below; already carries `LIMIT` (one more than asked for). */
+      sql: string;
+      params: ReportSqlParam[];
+      /** Which table the address came from — decides how the name is attributed. */
+      source: 'contact' | 'customer';
+    }
+  | { ok: false; reason: string };
+
+/**
+ * The audience of a campaign: the report's own rows, reduced to one line per address.
+ *
+ * This is deliberately the *same* SQL machinery as the report the editor is looking
+ * at — `restrictReportState`, the module joins, the exclusions, the reader's filters
+ * and the reader's customer visibility — so the campaign can never mail somebody the
+ * report would not have shown. What changes is only the projection:
+ *
+ * - the address is the one the report itself shows (`ct.email` when a contact is in
+ *   the report, otherwise `cu.email`), lower-cased and trimmed, which is also how the
+ *   consent list and the provider key an address;
+ * - `GROUP BY` that address, so one mailbox receives one message even when it appears
+ *   on several contacts (`info@…` shared by three people is one delivery, not three);
+ * - `MIN`/`MAX` over the remaining columns picks the identity deterministically, so
+ *   the preview and the send agree about which customer a shared address belongs to;
+ * - the consent list is joined, so the caller can skip an address without a second
+ *   query per recipient.
+ *
+ * Addresses that cannot be mailed at all — an empty or malformed address — are
+ * filtered out here rather than stored as recipients: they are not people the report
+ * reached, and a campaign's recipient count should mean what it says. Addresses that
+ * are *deliberately* not mailed (unsubscribed) are kept, because "we did not mail you"
+ * is a fact worth recording against the campaign.
+ */
+export function buildReportRecipients(
+  state: ReportQueryState,
+  options: {
+    isAdmin: boolean;
+    scope?: ReportCustomerScope | null;
+    /** The cap to enforce; one extra row is fetched so truncation is detectable. */
+    limit?: number;
+  }
+): BuiltRecipients {
+  const safe = restrictReportState(state, options.isAdmin);
+  const { joins, scoped } = withCustomerJoin(reportJoins(safe), safe.base);
+
+  const aliases = new Set(joins.map((join) => join.def.alias));
+  const hasContacts = aliases.has('ct');
+  const hasCustomers = aliases.has('cu');
+
+  if (!hasContacts && !hasCustomers) {
+    return {
+      ok: false,
+      reason:
+        'A campaign needs addresses, so its report has to include customers or contacts. This one includes neither.',
+    };
+  }
+
+  const source: 'contact' | 'customer' = hasContacts ? 'contact' : 'customer';
+  const address = source === 'contact' ? 'ct.email' : 'cu.email';
+  const normalised = `LOWER(TRIM(${address}))`;
+
+  const contactName = "NULLIF(CONCAT_WS(' ', ct.first_name, ct.last_name), '')";
+  const name = hasContacts
+    ? `COALESCE(MIN(${contactName}), ${hasCustomers ? 'MAX(cu.name)' : 'NULL'})`
+    : 'MIN(cu.name)';
+
+  const limit = Math.max(1, options.limit ?? MAX_CAMPAIGN_RECIPIENTS);
+
+  const clauses = joins.flatMap((join) => outerHidden(join, safe));
+  const params: ReportSqlParam[] = [];
+
+  const filterClauses: string[] = [];
+  for (const filter of safe.filters) {
+    const field = fieldOf(safe, filter.key);
+    if (!field) continue;
+    const clause = filterClause(field, filter.op, filter.values);
+    filterClauses.push(`(${clause.sql})`);
+    params.push(...clause.params);
+  }
+
+  if (filterClauses.length === 1 || safe.logic === 'all') {
+    clauses.push(...filterClauses);
+  } else if (filterClauses.length > 1) {
+    clauses.push(`(${filterClauses.join(' OR ')})`);
+  }
+
+  const scope = options.scope ?? null;
+  if (scope) {
+    if (scoped) {
+      clauses.push(scope.sql);
+      params.push(...scope.params);
+    } else {
+      clauses.push('1 = 0');
+    }
+  }
+
+  // A malformed address is not a recipient. `LIKE '%_@_%.__%'` is the coarse shape
+  // check every mail system agrees on; the provider validates the rest.
+  clauses.push(`${address} IS NOT NULL`);
+  clauses.push(`TRIM(${address}) <> ''`);
+  clauses.push(`LOWER(TRIM(${address})) LIKE '%_@_%.__%'`);
+
+  const fromSql = fromClause(joins, safe);
+  const sql = [
+    'SELECT',
+    `  ${normalised} AS email,`,
+    `  ${name} AS name,`,
+    `  ${hasCustomers ? 'MAX(cu.id)' : 'NULL'} AS customer_id,`,
+    `  ${hasContacts ? 'MAX(ct.id)' : 'NULL'} AS contact_id,`,
+    '  MAX(s.status) AS subscription_status',
+    fromSql,
+    'LEFT JOIN email_marketing_subscriptions s ON s.email = ' + normalised,
+    `WHERE ${clauses.join('\n      AND ')}`,
+    `GROUP BY ${normalised}`,
+    'ORDER BY email ASC',
+    'LIMIT ?',
+  ].join('\n    ');
+
+  return { ok: true, sql, params: [...params, limit + 1], source };
+}
+
+

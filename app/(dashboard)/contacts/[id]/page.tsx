@@ -3,8 +3,12 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
+import { Pill } from '@/components/badges';
 import { getContact } from '@/lib/data/contacts';
+import { getContactCampaigns } from '@/lib/data/campaigns';
+import { formatDate } from '@/lib/format';
 import { contactName } from '@/lib/mentions';
+import { fromParam, returnLabel, withFrom } from '@/lib/return-to';
 
 export const metadata: Metadata = {
   title: 'Contact',
@@ -88,20 +92,33 @@ const secondaryBtn =
  * It always shows the customer the contact is attached to, linking through to that
  * customer's page — a contact has no life of its own outside an account.
  */
-export default async function ContactDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ContactDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ from?: string | string[] }>;
+}) {
   const { id } = await params;
+  // The contacts table this contact was opened from, filters and all. Validated, so
+  // the Back link can only ever point back into one of this app's lists.
+  const from = fromParam((await searchParams).from);
   const contact = await getContact(id);
   if (!contact) notFound();
 
   const name = contactName(contact);
+  // The campaigns this contact's own address was mailed by. Deliberately the contact's
+  // row, not their customer's: a shared `info@` address belongs to one of them, and the
+  // campaign was sent once, to that address.
+  const campaigns = await getContactCampaigns(id);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <Link
-        href="/contacts"
+        href={from || '/contacts'}
         className="inline-flex items-center gap-1 text-sm text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-50"
       >
-        <span aria-hidden>←</span> Back to contacts
+        <span aria-hidden>←</span> {returnLabel(from) ?? 'Back to contacts'}
       </Link>
 
       {/* Profile header */}
@@ -125,7 +142,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
                 </a>
               ) : null}
               <Link
-                href={`/contacts/${contact.id}/edit`}
+                href={withFrom(`/contacts/${contact.id}/edit`, from)}
                 className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
               >
                 <PencilIcon /> Edit contact
@@ -167,7 +184,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Attached to</h2>
 
           <Link
-            href={`/customers/${contact.customer_id}`}
+            href={withFrom(`/customers/${contact.customer_id}`, from)}
             className="group mt-4 flex items-center gap-3 rounded-xl border border-zinc-200 p-3 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
@@ -187,13 +204,58 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
           </Link>
 
           <Link
-            href={`/customers/${contact.customer_id}?tab=contacts`}
+            href={withFrom(`/customers/${contact.customer_id}?tab=contacts`, from)}
             className="mt-4 inline-block text-xs font-medium text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-50"
           >
             See every contact at {contact.customer_name}
           </Link>
         </section>
       </div>
+
+      {/* Marketing email this contact has received */}
+      <section className={`${cardClass} p-6`}>
+        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+          Campaigns{' '}
+          {campaigns.length > 0 ? (
+            <span className="font-normal text-zinc-500 dark:text-zinc-400">({campaigns.length})</span>
+          ) : null}
+        </h2>
+
+        {campaigns.length === 0 ? (
+          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+            This contact has not been emailed by a marketing campaign yet.
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-900">
+            {campaigns.map((campaign) => (
+              <li key={campaign.campaignId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
+                <Link
+                  href={`/campaigns/${campaign.campaignId}`}
+                  className="text-sm font-medium text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-50"
+                >
+                  {campaign.campaignName}
+                </Link>
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {campaign.sentAt ? formatDate(campaign.sentAt) : 'Not sent yet'}
+                </span>
+                <span className="ml-auto">
+                  {campaign.skipReason ? (
+                    <Pill tone="warning">Not emailed</Pill>
+                  ) : campaign.bouncedAt ? (
+                    <Pill tone="danger">Bounced</Pill>
+                  ) : campaign.clickedAt ? (
+                    <Pill tone="positive">Clicked</Pill>
+                  ) : campaign.openedAt ? (
+                    <Pill tone="positive">Opened</Pill>
+                  ) : (
+                    <Pill>Emailed</Pill>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

@@ -106,13 +106,60 @@ export type AddressRow = {
 
 export type DocumentRow = {
   id: string;
+  customer_id: string;
   title: string | null;
+  /** The note that goes with the file, written on the add/edit form. */
+  description: string | null;
+  /** The name the reader uploaded. The file on disk is a uuid, so this is the only copy. */
+  original_name: string | null;
+  /** `<customer_id>/<uuid>.<ext>` — a key, resolved against the storage root. */
   document_path: string;
   storage_type: string;
   document_type: string | null;
   mime_type: string | null;
   file_size: number | null;
+  /** NULL = does not expire. A DATETIME, so it carries an hour. */
   document_expiry_date: Date | null;
+  created_at: Date;
+  /** Who uploaded it; NULL once that account is gone. */
+  created_by_name: string | null;
+};
+
+/** One document on its own record page, with the customer it belongs to. */
+export type DocumentDetail = DocumentRow & {
+  customer_name: string;
+  customer_account_no: string | null;
+  /** A document awaiting a decision is visible to an administrator previewing it. */
+  delete_requested_at: Date | null;
+  delete_requested_by_name: string | null;
+};
+
+/** One request on `/documents/to-be-deleted`. */
+export type DocumentDeletionRow = {
+  id: string;
+  title: string | null;
+  original_name: string | null;
+  document_type: string | null;
+  file_size: number | null;
+  document_expiry_date: Date | null;
+  created_at: Date;
+  customer_id: string;
+  customer_name: string;
+  uploaded_by_name: string | null;
+  delete_requested_at: Date;
+  delete_requested_by_name: string | null;
+};
+
+/** One row of `document_deletion_log` — what happened to a document, and to whom. */
+export type PurgedDocumentRow = {
+  id: string;
+  document_id: string;
+  action: string;
+  title: string | null;
+  original_name: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  actor_name: string | null;
   created_at: Date;
 };
 

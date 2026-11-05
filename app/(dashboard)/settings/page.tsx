@@ -3,6 +3,8 @@ import type { Metadata } from 'next';
 import { SettingsCard, type SettingsCardProps } from '@/components/settings-card';
 import { verifySession } from '@/lib/auth/dal';
 import { getAccessTotals } from '@/lib/data/access';
+import { describeEmailReadiness } from '@/lib/data/email-settings';
+import { listMailboxes } from '@/lib/data/exchange-mailboxes';
 import { getSettingsOverview } from '@/lib/data/settings';
 import { formatNumber } from '@/lib/format';
 
@@ -45,6 +47,10 @@ export default async function SettingsPage() {
   const overview = await getSettingsOverview();
   // Read only for an administrator: the card below is the only thing that uses it.
   const access = user.isAdmin ? await getAccessTotals() : null;
+  // Only asked for when the card that shows it will actually be rendered.
+  const readiness = user.isAdmin ? await describeEmailReadiness() : null;
+  const emailReady = readiness?.ready ?? false;
+  const mailboxCount = user.isAdmin ? (await listMailboxes()).length : 0;
 
   const areas: SettingsCardProps[] = [
     {
@@ -87,6 +93,22 @@ export default async function SettingsPage() {
       description: 'The owner groups a customer can be assigned to, and who belongs to each one.',
       stat: `${formatNumber(overview.assignmentGroups)} groups`,
       href: null,
+      adminOnly: true,
+    },
+    {
+      title: 'Email & campaigns',
+      description:
+        'The Brevo connection campaigns are sent through, the sender address, and the webhook that brings opens and bounces back.',
+      stat: emailReady ? 'Ready to send campaigns' : 'Needs an API key and a sender',
+      href: '/settings/email',
+      adminOnly: true,
+    },
+    {
+      title: 'Exchange mailboxes',
+      description:
+        'Mailboxes on your Exchange 2016 server, with the health check that proves the URL and the credentials work.',
+      stat: `${formatNumber(mailboxCount)} configured`,
+      href: '/settings/mailboxes',
       adminOnly: true,
     },
   ];

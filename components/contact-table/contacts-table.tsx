@@ -7,7 +7,7 @@ import { useMemo, useState, useTransition } from 'react';
 import { useTable, type RowSelectionState } from '@tanstack/react-table';
 import { Plus, Trash2 } from 'lucide-react';
 
-import { CONTACT_TABLE_COLUMNS } from '@/components/contact-table/columns';
+import { createContactColumns } from '@/components/contact-table/columns';
 import { ColumnFilterField, ColumnPicker } from '@/components/table/filters';
 import { listTableFeatures } from '@/components/table/table-config';
 import {
@@ -16,6 +16,7 @@ import {
   PAGE_SIZES,
   activeFilterCount,
   columnDef,
+  listReturnHref,
   queryHref,
   type ContactColumnKey,
   type ContactQueryState,
@@ -83,6 +84,15 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
     [state.cols]
   );
 
+  /**
+   * Every row hands this table's own URL to the record it opens as `from=`, so that
+   * record's back link can restore the search, view, sort and page the row was read
+   * in (see `lib/return-to.ts`). TanStack Table v9 expects a stable `columns`
+   * reference, and a string is a stable memo dependency.
+   */
+  const listHref = listReturnHref(state);
+  const columns = useMemo(() => createContactColumns(listHref), [listHref]);
+
   /** Every change re-runs the server query; the URL remains the source of truth. */
   const apply = (patch: Partial<ContactQueryState>) => {
     const next: ContactQueryState = { ...state, ...patch, page: patch.page ?? 1 };
@@ -91,7 +101,7 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
 
   const table = useTable({
     features: listTableFeatures,
-    columns: CONTACT_TABLE_COLUMNS,
+    columns,
     data: rows,
     // Row ids are the contacts' UUIDs, so a row can never be mistaken for another.
     getRowId: (row) => row.id,

@@ -4,6 +4,7 @@ import { CommentForm } from '@/components/customer-detail/comment-form';
 import { EmptyRow, Pager, SectionCard } from '@/components/customer-detail/section';
 import { formatDateTime } from '@/lib/format';
 import { escapeForMentionPattern } from '@/lib/mentions';
+import { withFrom } from '@/lib/return-to';
 import type { CommunicationListItem, ContactRow, MentionRef, PagedResult } from '@/lib/data/types';
 
 /**
@@ -39,6 +40,7 @@ export function CommentsTab({
   people,
   page,
   viewerId,
+  from = '',
 }: {
   customerId: string;
   communications: PagedResult<CommunicationListItem>;
@@ -47,10 +49,18 @@ export function CommentsTab({
   page: number;
   /** The signed-in user — they can delete the comments they wrote. */
   viewerId: string;
+  /** The customers table this record was opened from; the timeline keeps it. */
+  from?: string;
 }) {
   return (
     <SectionCard title="Comments" count={communications.total}>
-      <CommentForm customerId={customerId} contacts={contacts} people={people} page={page} />
+      <CommentForm
+        customerId={customerId}
+        contacts={contacts}
+        people={people}
+        page={page}
+        from={from}
+      />
 
       {communications.rows.length === 0 ? (
         <EmptyRow>No communications recorded.</EmptyRow>
@@ -95,7 +105,9 @@ export function CommentsTab({
       <Pager
         page={communications.page}
         pageCount={communications.pageCount}
-        hrefFor={(target) => `/customers/${customerId}?tab=comments&page=${target}`}
+        hrefFor={(target) =>
+          withFrom(`/customers/${customerId}?tab=comments&page=${target}`, from)
+        }
       />
     </SectionCard>
   );

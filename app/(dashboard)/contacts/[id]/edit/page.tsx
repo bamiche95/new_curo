@@ -6,6 +6,7 @@ import { ContactDeleteButton } from '@/components/contact-detail/contact-delete-
 import { ContactForm, type ContactFormValues } from '@/components/contact-form';
 import { getContact, getCustomerOption } from '@/lib/data/contacts';
 import { contactName } from '@/lib/mentions';
+import { fromParam, withFrom } from '@/lib/return-to';
 
 export const metadata: Metadata = {
   title: 'Edit contact',
@@ -17,8 +18,15 @@ export const metadata: Metadata = {
  * The customer picker lets a contact be re-attached to a different account; the data
  * layer records a `CONTACT_MOVED` entry on both customers' trails when that happens.
  */
-export default async function EditContactPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditContactPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ from?: string | string[] }>;
+}) {
   const { id } = await params;
+  const from = fromParam((await searchParams).from);
 
   const contact = await getContact(id);
   if (!contact) notFound();
@@ -35,7 +43,10 @@ export default async function EditContactPage({ params }: { params: Promise<{ id
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <Link href={`/contacts/${contact.id}`} className="text-sm text-zinc-600 underline dark:text-zinc-400">
+        <Link
+          href={withFrom(`/contacts/${contact.id}`, from)}
+          className="text-sm text-zinc-600 underline dark:text-zinc-400"
+        >
           ← Back to {contactName(contact)}
         </Link>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -46,7 +57,13 @@ export default async function EditContactPage({ params }: { params: Promise<{ id
         </p>
       </div>
 
-      <ContactForm mode="edit" contactId={contact.id} values={values} customer={customer} />
+      <ContactForm
+        mode="edit"
+        contactId={contact.id}
+        values={values}
+        customer={customer}
+        from={from}
+      />
 
       <section className="rounded-xl border border-red-200 bg-white p-5 dark:border-red-900 dark:bg-zinc-950">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Delete this contact</h2>
@@ -55,7 +72,7 @@ export default async function EditContactPage({ params }: { params: Promise<{ id
           affected.
         </p>
         <div className="mt-4">
-          <ContactDeleteButton contactId={contact.id} name={contactName(contact)} />
+          <ContactDeleteButton contactId={contact.id} name={contactName(contact)} from={from} />
         </div>
       </section>
     </div>

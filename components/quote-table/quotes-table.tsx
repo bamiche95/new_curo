@@ -7,7 +7,7 @@ import { useMemo, useState, useTransition } from 'react';
 import { useTable, type RowSelectionState } from '@tanstack/react-table';
 import { Trash2 } from 'lucide-react';
 
-import { QUOTE_TABLE_COLUMNS } from '@/components/quote-table/columns';
+import { createQuoteColumns } from '@/components/quote-table/columns';
 import { ColumnFilterField, ColumnPicker } from '@/components/table/filters';
 import { listTableFeatures } from '@/components/table/table-config';
 import { deleteQuotesAction, requestQuoteDeletionAction } from '@/lib/quote-actions';
@@ -19,6 +19,7 @@ import {
   QUOTE_COLUMNS,
   activeFilterCount,
   columnDef,
+  listReturnHref,
   queryHref,
   type QuoteColumnKey,
   type QuoteQueryState,
@@ -102,6 +103,15 @@ export function QuotesTable({
     [state.cols]
   );
 
+  /**
+   * Every row hands this table's own URL to the record it opens as `from=`, so that
+   * record's back link can restore the search, view, sort and page the row was read
+   * in (see `lib/return-to.ts`). TanStack Table v9 expects a stable `columns`
+   * reference, and a string is a stable memo dependency.
+   */
+  const listHref = listReturnHref(state);
+  const columns = useMemo(() => createQuoteColumns(listHref), [listHref]);
+
   /** Every change re-runs the server query; the URL remains the source of truth. */
   const apply = (patch: Partial<QuoteQueryState>) => {
     const next: QuoteQueryState = { ...state, ...patch, page: patch.page ?? 1 };
@@ -110,7 +120,7 @@ export function QuotesTable({
 
   const table = useTable({
     features: listTableFeatures,
-    columns: QUOTE_TABLE_COLUMNS,
+    columns,
     data: rows,
     // Row ids are the quotes' UUIDs, so a selection can never land on the wrong row.
     getRowId: (row) => row.id,

@@ -9,6 +9,7 @@ import {
   type CustomerFormState,
 } from '@/lib/customer-actions';
 import type { LookupOption } from '@/lib/data/types';
+import { withFrom } from '@/lib/return-to';
 
 const initialState: CustomerFormState = {};
 
@@ -144,6 +145,7 @@ export function CustomerForm({
   statuses,
   industries,
   owners,
+  from = '',
 }: {
   mode: 'create' | 'edit';
   customerId?: string;
@@ -151,6 +153,8 @@ export function CustomerForm({
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /** The table this record was opened from, so Cancel hands it back (see `lib/return-to.ts`). */
+  from?: string;
 }) {
   const [state, formAction, pending] = useActionState<CustomerFormState, FormData>(
     mode === 'create' ? createCustomerAction : updateCustomerAction,
@@ -213,7 +217,10 @@ export function CustomerForm({
         >
           {pending ? (mode === 'create' ? 'Creating…' : 'Saving…') : mode === 'create' ? 'Create customer' : 'Save changes'}
         </button>
-        <Link href={customerId ? `/customers/${customerId}` : '/customers'} className="text-sm text-zinc-600 underline dark:text-zinc-400">
+        <Link
+          href={withFrom(customerId ? `/customers/${customerId}` : '/customers', from)}
+          className="text-sm text-zinc-600 underline dark:text-zinc-400"
+        >
           Cancel
         </Link>
       </div>

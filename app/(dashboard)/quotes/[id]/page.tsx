@@ -11,6 +11,7 @@ import { verifySession } from '@/lib/auth/dal';
 import { countQuoteActivity, getQuoteActivity, getQuoteDocument } from '@/lib/data/quotes';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { QUOTE_STATUSES, QUOTE_TONES } from '@/lib/quote-query';
+import { fromParam, returnLabel, withFrom } from '@/lib/return-to';
 
 export const metadata: Metadata = {
   title: 'Quote',
@@ -24,6 +25,8 @@ type SearchParams = {
   activityPage?: string | string[];
   updated?: string | string[];
   preview?: string | string[];
+  /** The quotes table this quote was opened from, so Back can restore it. */
+  from?: string | string[];
 };
 
 function firstValue(value: string | string[] | undefined): string {
@@ -82,6 +85,9 @@ export default async function QuoteRecordPage({
 
   const marked = quote.delete_requested_at !== null;
   const tab = quoteTabKey(query.tab);
+  // The table this quote was opened from, filters and all. Validated, so the Back link
+  // can only ever point back into one of this app's lists.
+  const from = fromParam(query.from);
 
   // Only the open tab's rows are read; its total is the badge the strip shows either way.
   const activity =
@@ -92,7 +98,7 @@ export default async function QuoteRecordPage({
     activity === null ? (
       <QuoteOverviewTab quote={quote} />
     ) : (
-      <QuoteUpdatesTab quoteId={quote.id} activity={activity} />
+      <QuoteUpdatesTab quoteId={quote.id} activity={activity} from={from} />
     );
 
   return (
@@ -101,7 +107,10 @@ export default async function QuoteRecordPage({
         <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
           <strong className="font-medium">Saved.</strong> The quote and its lines are stored, and
           every change is recorded on the{' '}
-          <Link href={`/quotes/${quote.id}?tab=updates`} className="font-medium underline">
+          <Link
+            href={withFrom(`/quotes/${quote.id}?tab=updates`, from)}
+            className="font-medium underline"
+          >
             Updates tab
           </Link>
           .
@@ -124,8 +133,11 @@ export default async function QuoteRecordPage({
       <div className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
         <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4">
           <div>
-            <Link href="/quotes" className="text-sm text-zinc-600 underline dark:text-zinc-400">
-              ← Back to quotes
+            <Link
+              href={from || '/quotes'}
+              className="text-sm text-zinc-600 underline dark:text-zinc-400"
+            >
+              ← {returnLabel(from) ?? 'Back to quotes'}
             </Link>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -160,7 +172,7 @@ export default async function QuoteRecordPage({
           <div className="flex flex-wrap items-center gap-2">
             {marked ? null : (
               <Link
-                href={`/quotes/${quote.id}/edit`}
+                href={withFrom(`/quotes/${quote.id}/edit`, from)}
                 className="crm-primary-button rounded-lg px-3 py-1.5 text-sm font-semibold transition"
               >
                 Edit quote
@@ -182,7 +194,7 @@ export default async function QuoteRecordPage({
         </div>
 
         <div className="mt-4">
-          <QuoteTabs quoteId={quote.id} active={tab} counts={{ updates: updateCount }} />
+          <QuoteTabs quoteId={quote.id} active={tab} counts={{ updates: updateCount }} from={from} />
         </div>
       </div>
 

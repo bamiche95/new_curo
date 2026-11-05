@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { QuoteForm, type QuoteFormValues } from '@/components/quote-form';
 import { verifySession } from '@/lib/auth/dal';
 import { getQuoteCustomerContext, getQuoteForEdit, getQuoteTypeOptions } from '@/lib/data/quotes';
+import { fromParam, withFrom } from '@/lib/return-to';
 
 export const metadata: Metadata = {
   title: 'Edit quote',
@@ -21,8 +22,15 @@ export const metadata: Metadata = {
  * visible. A quote marked for deletion reads as missing here: it cannot be edited while an
  * administrator is deciding its fate.
  */
-export default async function EditQuotePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditQuotePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ from?: string | string[] }>;
+}) {
   const { id } = await params;
+  const from = fromParam((await searchParams).from);
   const user = await verifySession();
 
   const quote = await getQuoteForEdit(id);
@@ -70,7 +78,7 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 pb-10">
       <div>
         <Link
-          href={`/quotes/${quote.id}`}
+          href={withFrom(`/quotes/${quote.id}`, from)}
           className="text-sm text-zinc-600 underline dark:text-zinc-400"
         >
           ← Back to {quote.quote_no ?? quote.quoteName}
@@ -98,6 +106,7 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
         types={types}
         owner={owner}
         values={values}
+        from={from}
       />
     </div>
   );

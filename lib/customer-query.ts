@@ -200,6 +200,7 @@ export const editableColumn = query.editableColumn;
 export const parseCustomerQuery = query.parse;
 export const toSearchParams = query.toSearchParams;
 export const queryHref = query.queryHref;
+export const listReturnHref = query.listReturnHref;
 export const isPristineQuery = query.isPristine;
 export const activeFilterCount = query.activeFilterCount;
 export const viewToState = query.viewToState;

@@ -10,10 +10,20 @@ import { deleteContactAction } from '@/lib/contact-actions';
  *
  * Confirms with the same `window.confirm` the other destructive actions use, then
  * calls the Server Action inside a transition: it revalidates the table and the
- * customer's trail, and on success the contact is gone, so we go back to the list.
+ * customer's trail, and on success the contact is gone, so we go back to the list —
+ * the one the reader came from, when the record still knows which (`from`).
  * Errors stay on the button rather than throwing across the wire.
  */
-export function ContactDeleteButton({ contactId, name }: { contactId: string; name: string }) {
+export function ContactDeleteButton({
+  contactId,
+  name,
+  from = '',
+}: {
+  contactId: string;
+  name: string;
+  /** The contacts table this contact was opened from; the way back lands there. */
+  from?: string;
+}) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -30,7 +40,7 @@ export function ContactDeleteButton({ contactId, name }: { contactId: string; na
         return;
       }
 
-      router.push('/contacts');
+      router.push(from || '/contacts');
       router.refresh();
     });
   };

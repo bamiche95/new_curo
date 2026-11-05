@@ -57,3 +57,16 @@ export function authConfig(): AuthConfig {
 export function jwtSigningKey(): Uint8Array {
   return new TextEncoder().encode(required('JWT_SECRET'));
 }
+
+/**
+ * The key stored secrets are encrypted with, or `null` when it is not configured.
+ *
+ * Deliberately *not* `required()`: a deployment that never uses email must still boot,
+ * and the settings screen has to be able to say "no key configured" instead of
+ * crashing. The encryption layer (`lib/crypto/secret-box.ts`) is what refuses to
+ * write or read a secret without it, which is the point at which it actually matters.
+ */
+export function emailSecretKey(): string | null {
+  const value = process.env.EMAIL_SECRET_KEY;
+  return value && value.trim() !== '' ? value.trim() : null;
+}

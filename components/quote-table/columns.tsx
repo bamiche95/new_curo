@@ -9,6 +9,7 @@ import type { ListTableFeatureSet } from '@/components/table/table-config';
 import type { QuoteTableRow } from '@/lib/data/types';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { QUOTE_COLUMNS, QUOTE_STATUSES, QUOTE_TONES, type QuoteColumnKey } from '@/lib/quote-query';
+import { withFrom } from '@/lib/return-to';
 
 /** The stored status code as the status list spells it (`DELIVERED` → `Delivered`). */
 const STATUS_LABELS = new Map(QUOTE_STATUSES.map((status) => [status.key, status.label]));
@@ -23,22 +24,25 @@ const MUTED = <span className="text-xs text-zinc-400 dark:text-zinc-600">—</sp
  * right-click and open-in-new-tab all still work) — exactly like the contacts table. The
  * Customer and Contact cells are second real links to records that exist in their own
  * right; `relative z-10` keeps them above the row-wide overlay.
+ *
+ * `listHref` is the quotes table's own URL, handed to all three links so the record
+ * they open can offer the way back to this exact list (see `lib/return-to.ts`).
  */
-const CELLS: Record<QuoteColumnKey, (row: QuoteTableRow) => ReactNode> = {
+const CELLS: Record<QuoteColumnKey, (row: QuoteTableRow, listHref: string) => ReactNode> = {
   quote_no: (row) => <QuoteNoBadge value={row.quote_no} />,
-  quote_name: (row) => (
+  quote_name: (row, listHref) => (
     <Link
-      href={`/quotes/${row.id}`}
+      href={withFrom(`/quotes/${row.id}`, listHref)}
       aria-label={`Open quote ${row.quote_name}`}
       className="font-medium text-zinc-900 underline-offset-2 after:absolute after:inset-0 hover:underline dark:text-zinc-100"
     >
       {row.quote_name}
     </Link>
   ),
-  contact: (row) =>
+  contact: (row, listHref) =>
     row.contact_id ? (
       <Link
-        href={`/contacts/${row.contact_id}`}
+        href={withFrom(`/contacts/${row.contact_id}`, listHref)}
         aria-label={`Open contact ${row.contact_name ?? ''}`.trim()}
         className="relative z-10 text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-200"
       >
@@ -47,9 +51,9 @@ const CELLS: Record<QuoteColumnKey, (row: QuoteTableRow) => ReactNode> = {
     ) : (
       MUTED
     ),
-  customer: (row) => (
+  customer: (row, listHref) => (
     <Link
-      href={`/customers/${row.customer_id}`}
+      href={withFrom(`/customers/${row.customer_id}`, listHref)}
       aria-label={`Open customer ${row.customer_name}`}
       className="relative z-10 text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-200"
     >
@@ -89,14 +93,17 @@ const ACCESSORS: Record<QuoteColumnKey, keyof QuoteTableRow> = {
 };
 
 /**
- * The column definitions. No lookups are needed to build them, so they are built once
- * at module scope — a stable reference is all TanStack Table v9 asks for.
+ * The column definitions. No lookups are needed to build them, but the table's URL
+ * is, so its three record links can carry `from=`; the caller memoises on that
+ * string, which keeps the reference stable for TanStack Table v9.
  */
-export const QUOTE_TABLE_COLUMNS: ColumnDef<ListTableFeatureSet, QuoteTableRow>[] = QUOTE_COLUMNS.map(
-  (column) => ({
+export function createQuoteColumns(
+  listHref: string
+): ColumnDef<ListTableFeatureSet, QuoteTableRow>[] {
+  return QUOTE_COLUMNS.map((column) => ({
     id: column.key,
     accessorFn: (row: QuoteTableRow) => row[ACCESSORS[column.key]],
     header: column.label,
-    cell: (context) => CELLS[column.key](context.row.original),
-  })
-);
+    cell: (context) => CELLS[column.key](context.row.original, listHref),
+  }));
+}

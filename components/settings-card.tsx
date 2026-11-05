@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowUpRight, Building2, Files, Layers3, Palette, ShieldCheck, UsersRound } from 'lucide-react';
+import { ArrowUpRight, Building2, Files, Inbox, Layers3, Mail, Palette, ShieldCheck, UsersRound } from 'lucide-react';
 
 import { Pill } from '@/components/badges';
 
@@ -13,6 +13,8 @@ const AREA_ICONS = {
   Users: UsersRound,
   'Customer access': ShieldCheck,
   'Assignment groups': Layers3,
+  'Email & campaigns': Mail,
+  'Exchange mailboxes': Inbox,
 } as const;
 
 export type SettingsCardProps = {
