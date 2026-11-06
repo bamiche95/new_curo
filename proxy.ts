@@ -33,6 +33,10 @@ const PUBLIC_API_PREFIXES = [
   '/api/auth/login',
   '/api/internal',
   '/api/webhooks/brevo',
+  // The mail sync route authenticates with `Authorization: Bearer $MAIL_SYNC_TOKEN`, because the
+  // caller is Windows Task Scheduler and it has no cookie. Without this line the proxy would
+  // answer its own 401 before the route's token check ever runs.
+  '/api/mail/sync',
   STALE_SESSION_CLEAR_PATH,
 ];
 

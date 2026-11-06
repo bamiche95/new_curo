@@ -16,67 +16,43 @@
  *
  * GCM (not CBC) because it authenticates: a tampered ciphertext fails to decrypt
  * instead of yielding garbage that would be sent to a provider.
+ *
+ * The envelope itself lives in `secret-box-core.ts`, which imports nothing but
+ * `node:crypto` and takes the key as an argument. This module is the application's entry
+ * point: it reads `EMAIL_SECRET_KEY` and carries `server-only`. The split is not tidiness
+ * — `server-only` throws outside a Server Component graph, so the NSSM-hosted mailbox
+ * sync worker and the `npm run mail:check` diagnostic cannot import this file, yet they
+ * must read the same ciphertext from the same database. One implementation, two doors.
  */
 import 'server-only';
 
-import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
-
 import { emailSecretKey } from '@/lib/env';
+import { decodeSecretKey, decryptSecretWith, encryptSecretWith } from '@/lib/crypto/secret-box-core';
 
-const ALGORITHM = 'aes-256-gcm';
-const VERSION = 'v1';
-const IV_BYTES = 12; // 96-bit nonce: the size GCM is specified for.
-const TAG_BYTES = 16;
-const KEY_BYTES = 32; // AES-256.
-
-/** Why a secret could not be encrypted or decrypted — never contains the secret. */
-export class SecretBoxError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SecretBoxError';
-  }
-}
+// The format's constants and the helpers that need no key are defined once, in the core,
+// and re-exported here so every existing `@/lib/crypto/secret-box` import keeps working.
+export {
+  KEY_BYTES,
+  TAG_BYTES,
+  SecretBoxError,
+  generateSecretKey,
+  secretHint,
+  secretsMatch,
+} from '@/lib/crypto/secret-box-core';
 
 /**
  * The 32-byte key, decoded once per process.
  *
- * `EMAIL_SECRET_KEY` may be base64, base64url or hex, because whoever generates it
- * should not have to remember which charset this module prefers. A value that does
- * not decode to exactly 32 bytes is rejected loudly: a short key would be padded by
- * Node, silently weakening every secret stored under it.
+ * The decoding rules — base64, base64url or hex, decoded to exactly 32 bytes — live in the
+ * core, which the worker calls too. A key this module accepts is therefore never one the
+ * worker rejects, and the "a short key is padded by Node and quietly weakens everything"
+ * guard exists in exactly one place.
  */
 let cachedKey: Buffer | null = null;
 
 function key(): Buffer {
   if (cachedKey) return cachedKey;
-
-  const raw = emailSecretKey();
-  if (!raw) {
-    throw new SecretBoxError(
-      'EMAIL_SECRET_KEY is not set. Add it to .env (see .env.example) before storing credentials.'
-    );
-  }
-
-  const candidates: Buffer[] = [];
-
-  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
-    const fromHex = Buffer.from(raw, 'hex');
-    if (fromHex.length === KEY_BYTES) candidates.push(fromHex);
-  }
-
-  const fromBase64 = Buffer.from(raw, 'base64');
-  if (fromBase64.length === KEY_BYTES) candidates.push(fromBase64);
-
-  const fromBase64Url = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-  if (fromBase64Url.length === KEY_BYTES) candidates.push(fromBase64Url);
-
-  if (candidates.length === 0) {
-    throw new SecretBoxError(
-      'EMAIL_SECRET_KEY must decode to 32 bytes. Generate one with: npm run email:gen-key'
-    );
-  }
-
-  cachedKey = candidates[0];
+  cachedKey = decodeSecretKey(emailSecretKey());
   return cachedKey;
 }
 
@@ -92,18 +68,7 @@ export function secretBoxReady(): boolean {
 
 /** Encrypts one string into a storable `v1.…` envelope. */
 export function encryptSecret(plaintext: string): string {
-  if (typeof plaintext !== 'string' || plaintext === '') {
-    throw new SecretBoxError('Refusing to encrypt an empty secret.');
-  }
-
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGORITHM, key(), iv);
-  const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-
-  return [VERSION, iv.toString('base64url'), tag.toString('base64url'), ciphertext.toString('base64url')].join(
-    '.'
-  );
+  return encryptSecretWith(key(), plaintext);
 }
 
 /**
@@ -114,56 +79,8 @@ export function encryptSecret(plaintext: string): string {
  * rather than a crash or, worse, an empty key sent to the provider.
  */
 export function decryptSecret(payload: string | null | undefined): string {
-  if (!payload) throw new SecretBoxError('No stored secret to read.');
-
-  const [version, ivPart, tagPart, dataPart] = payload.split('.');
-  if (version !== VERSION || !ivPart || !tagPart || !dataPart) {
-    throw new SecretBoxError('That stored secret is not in a format this build can read.');
-  }
-
-  try {
-    const decipher = createDecipheriv(ALGORITHM, key(), Buffer.from(ivPart, 'base64url'));
-    decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
-    const plaintext = Buffer.concat([
-      decipher.update(Buffer.from(dataPart, 'base64url')),
-      decipher.final(),
-    ]);
-    return plaintext.toString('utf8');
-  } catch (error) {
-    if (error instanceof SecretBoxError) throw error;
-    throw new SecretBoxError(
-      'That stored secret could not be decrypted — the key may have changed. Enter it again.'
-    );
-  }
+  return decryptSecretWith(key(), payload);
 }
 
-/**
- * A few characters of a secret, for the "…abcd saved" line.
- *
- * The last four survive: enough for a person to recognise which key is configured,
- * far too few to be usable. This is stored alongside the ciphertext so the settings
- * screen never has to decrypt anything to describe itself.
- */
-export function secretHint(plaintext: string): string {
-  const trimmed = plaintext.trim();
-  if (trimmed.length <= 4) return '••••';
-  return `••••${trimmed.slice(-4)}`;
-}
-
-/** Compares two secrets without leaking their length or content through timing. */
-export function secretsMatch(expected: string, actual: string | null | undefined): boolean {
-  if (!actual) return false;
-  const left = Buffer.from(expected, 'utf8');
-  const right = Buffer.from(actual, 'utf8');
-  // `timingSafeEqual` needs equal lengths, and the length itself is not a secret here:
-  // both sides are tokens this application issued.
-  if (left.length !== right.length) return false;
-  return timingSafeEqual(left, right);
-}
-
-/** A fresh key for `.env`, printed by `npm run email:gen-key`. */
-export function generateSecretKey(): string {
-  return randomBytes(KEY_BYTES).toString('base64');
-}
-
-export { KEY_BYTES, TAG_BYTES };
+// `secretHint`, `secretsMatch` and `generateSecretKey` need no key, so they are
+// implemented in the core and re-exported above.

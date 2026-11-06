@@ -555,7 +555,7 @@ instead, and the chrome-free `(print)` layout gets none of it.
 
 - The **top bar** carries the brand, the three lists opened most often — **Customers**, **Contacts**
   and **Quotes** — and, on the right, the signed-in user and sign out.
-- The **sidebar** is the navigation menu for everything else: **Dashboard**, **Reports**,
+- The **sidebar** is the navigation menu for everything else: **Dashboard**, **Mail**, **Reports**,
   **Settings** and **Account**, plus the divider-headed, administrator-only **To be deleted**,
   **Documents to delete** and **Archived** links. A toggle in the top bar folds it to an icon rail on
   desktop; below `md` it becomes an off-canvas drawer (with a backdrop, closed by Escape or a link)
@@ -585,12 +585,173 @@ Component, and there is no chart library in the dependency list.
   from `NOW()` at hour precision, so a certificate lapses when it actually does rather than at midnight, and they
   skip documents marked for deletion — see [Documents](#documents).
 
+### Mail
+
+`/mail` is the mailbox as the CRM mirrors it: the folders down the left, the messages of the open folder
+in the middle, and the message somebody opened on the right. Every pane's state is in the URL —
+`?mailbox=`, `?folder=`, `?q=`, `?page=`, `?message=` — so each one is a link, the browser's Back button
+goes where it looks like it goes, and nothing needs client state.
+
+- The **rail** lists the folders from `mail_folders` in the order a mail client uses, with the unread
+  count from the last sync. That order comes from `special_use` — inbox, drafts, sent, archive, junk,
+  trash, flagged, then everything else by path — and never from the name, because Exchange calls the bin
+  "Deleted Items" and a translated mailbox calls it something else again. A nested folder (`INBOX/Jake`)
+  is indented under its parent rather than sorted to the bottom of the list. A folder the sync has not
+  reached yet shows a warning dot and names the command that would fill it, instead of looking empty.
+- The **list** is one page of forty envelopes from `mail_messages`: sender, subject, the snippet the
+  sync stored, and the attachment / flag / draft markers, newest first (`internal_at`, then `uid` so two
+  rows cannot swap places between pages). Search covers subject, sender and snippet, with `%` and `_`
+  escaped. It never reads a body: those two columns are `mediumtext`. A partly mirrored folder shows
+  *"300 of 871 mirrored"* rather than a count that looks complete.
+- **Opening a message** is the one read that talks to a mail server. `lib/exchange/mail-body.ts`
+  downloads the message with `BODY.PEEK[]` — so the `\Seen` flag stays exactly as Outlook left it —
+  splits it with `bodyFromSource()` in the sync's own MIME walk (same charset, transfer-encoding and
+  buffer-only boundary as the snippet), and stores both halves with `body_fetched_at`. Every later open
+  is a query. The HTML is rendered in a `sandbox=""` frame — no scripts, no navigation out of the frame,
+  no access to this origin — and a message that carries only an attachment says so rather than
+  rendering its bytes as text.
+- **Attachments** are listed from `mail_attachments` (name, size, inline or not), and each one downloads
+  through `/api/mail/attachments/<id>`: the mirror stores a part's name and IMAP path, never its bytes, so
+  that route reads the one part off the server with `client.download(uid, part_id, { uid: true })`. An
+  inline picture is drawn in the frame instead — its `cid:` reference is rewritten to the same route
+  (signed, because a `sandbox=""` frame sends no cookie).
+- The **mirror** is filled by `npm run mail:sync`, and kept fresh by the page itself — see
+  [Keeping the mirror fresh](#keeping-the-mirror-fresh). A mailbox belongs to the account whose address
+  it carries, is `shared`, or is owned by the signed-in user; an unowned private mailbox is left to
+  administrators until it is handed to somebody.
+
+#### Deleting, and putting it back
+
+Hovering a message row shows a bin; the reading pane shows the same action as a labelled button. Delete
+is **an IMAP `MOVE` to the mailbox's `\Trash` folder** and nothing else — this application never sends
+`STORE \Deleted` or `EXPUNGE`, so emptying the folder stays Outlook's decision and a retention policy
+that runs on the server keeps working exactly as before.
+
+- With **UIDPLUS** (which this server advertises) `messageMove()` answers with the UID the message was
+  given in Deleted Items, so the existing `mail_messages` row is *moved* with it: `folder_id` and `uid`
+  are rewritten, and `deleted_at` / `deleted_from_folder_id` / `deleted_by` record the deletion. The row
+  keeps its id, so its attachment rows and any body already downloaded come along — restoring is one
+  more `MOVE`, not a re-download. A server without UIDPLUS is asked `SEARCH HEADER Message-ID` in the
+  destination instead; if even that fails the row is dropped and the next sync re-reads the message from
+  its new folder, which is slow but never wrong.
+- **Restore** is the mirror of Delete: `MOVE` back to `deleted_from_folder_id`, the UID the server hands
+  out in that folder, and the three columns cleared. The message lands where Outlook would have put it —
+  in the folder it came from, at the end of it.
+- The **hold is 14 days** (`TRASH_HOLD_DAYS` in `lib/mail-retention.ts`). `npm run mail:sync` drops a
+  pointer older than that, and also any pointer whose message has left Deleted Items — emptied in
+  Outlook, purged by a retention policy, or already restored by hand. Dropping a pointer only costs the
+  ability to restore from here; the message is untouched. Fourteen is deliberately shorter than
+  Exchange's thirty-day default, so the CRM always forgets first and can never be the reason a message
+  became unrecoverable.
+- Deleted Items is **listed but not copied**: the rail shows the folder because deleted mail has to have
+  somewhere to go, and the mirror only ever holds the rows this feature put there. Its five thousand
+  other messages stay in Outlook, and the folder header says so. `--with-trash` copies them anyway.
+
+#### Writing mail
+
+The reading pane's header carries **Reply**, **Reply to all** and **Forward** under Delete, and the list
+header carries **New**: each one opens a compose window in the right-hand pane, seeded from the message the
+URL names (`?compose=reply&message=<id>`). Nothing is written until Send is pressed, so all four are plain
+links.
+
+Sending is three steps in two protocols, and the order is the design (`lib/mail-send.ts`):
+
+1. **Compose once.** `lib/exchange/mail-mime.ts` builds one MIME buffer with nodemailer's `MailComposer`.
+   The *same* buffer then goes to SMTP and to the IMAP `APPEND` — build it twice and the copy in Sent Items
+   would carry a different `Message-ID` from the message that was delivered. `Bcc` is deliberately **not**
+   a composer option: it would be written into the message, and that message is the copy filed in Sent
+   Items, so every blind recipient would be readable there. Blind copies travel in the SMTP envelope only.
+2. **Deliver** over SMTP (`lib/exchange/smtp-client.ts`), on the settings already stored on the mailbox row
+   — no schema change: the same password, `smtp_host`/`smtp_port`/`smtp_secure`, STARTTLS on 587 with
+   `requireTLS` so a password is never offered to an unencrypted socket. A failure here is a failure: the
+   window keeps the draft and says why.
+3. **File the copy** over IMAP, because Exchange files nothing for a submitted message. The buffer is
+   `APPEND`ed to `\Sent` with `\Seen`, fetched back by UID, and stored through `toMirroredMessage()` — the
+   same mapper the sync uses — so the row, its attachment part ids and its `body_*` columns describe the
+   server's own answer rather than an assumption. Exchange re-stamps the `Message-ID` on submission, which
+   is exactly why the copy is read back instead of trusted. Every failure after step 2 is a **note beside a
+   successful send** ("sent, but no copy in Sent Items"), never a failed send, because the message is
+   already gone and a retry would deliver it twice.
+
+What the window offers:
+
+- **Reply / Reply to all** quote the original (`On <date>, <name> wrote:` and a `<blockquote>`, inline
+  styles only), address the sender, exclude the mailbox's own address from every field, keep a subject that
+  already says `Re:`, and set `In-Reply-To` + `References` from the mirror's `message_id` and `thread_key`
+  so the answer lands in the same conversation in Outlook.
+- **Forward** keeps the header block, prefixes `Fw:`, starts a new thread (no `In-Reply-To`), and offers the
+  original files as ticked checkboxes — each is read off the server at send time, and only if the part
+  really belongs to the message being forwarded.
+- **Cc / Bcc** open behind one toggle. **Attachments** are read into the action: 10 MB each, 25 MB in
+  total, `next.config.ts` carrying the 26 MB action limit that has to be above them.
+- **Pasted pictures** (a screenshot, the toolbar's *Insert picture*) go into the editor as `data:` URLs, so
+  they display while composing. At send time `extractInlineImages()` lifts each one out into a real MIME
+  part with a `Content-ID` and points the `<img>` at `cid:` — the only form a mail client is guaranteed to
+  draw, and the form the reading pane already resolves back to `/api/mail/attachments/<id>`.
+
+Nothing is saved as a draft yet: closing the window, or a failed send followed by a reload, loses what was
+typed. A draft would be an `APPEND` to `\Drafts` with `\Draft`, which is the one piece of this feature that
+is still missing.
+
+#### Keeping the mirror fresh
+
+A mirror is only as useful as its last run, so there are three ways to run one and **one implementation
+behind all three** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
+
+| How | What it copies |
+| --- | --- |
+| Opening `/mail` | the folder on screen, if it has not been synced for `MAIL_VIEW_SYNC_SECONDS` (default 60) |
+| **Sync now** in the rail | INBOX + Sent + Drafts + the folder on screen, reconciled |
+| `POST /api/mail/sync` | every active IMAP mailbox with `sync_enabled = 1`, **every folder that holds mail** (Deleted Items excluded), reconciled |
+
+- **Sync on view** is why the page can be trusted without a terminal. It happens before the list is
+  queried, so the rows on screen are what the server holds now. It is one folder, no reconciliation, at
+  most 200 messages (`APP_SYNC_LIMIT`), and no log output — the numbers land in `mail_folders` where the
+  rail reads them. A mailbox with no folders at all gets a full sync instead, because "run the script" is
+  not an answer a screen should have to give. A failed run is recorded on the folder and the mailbox and
+  shown; the page still renders everything the mirror already had.
+- **Sync now** is a plain `<form>` whose action is `syncMailAction`, so it works before hydration and needs
+  no JavaScript. It covers Sent and Drafts on purpose: a message just sent, or a draft being written in
+  Outlook, then appears in the rail without waiting for the schedule.
+- **The schedule** is `app/api/mail/sync/route.ts`, guarded by a bearer token:
+
+  ```powershell
+  # .env
+  MAIL_SYNC_TOKEN=<a long random string>   # node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+
+  # every five minutes, in Task Scheduler (or a .bat it runs):
+  curl -sS -X POST -H "Authorization: Bearer <the same token>" http://127.0.0.1:3001/api/mail/sync
+  ```
+
+  With no `MAIL_SYNC_TOKEN` the route answers **503** ("not switched on") rather than 401, and a wrong
+  token answers **401** — compared with `timingSafeEqual`, exactly like the Brevo webhook. It walks every
+  mailbox even when an earlier one failed, answers `200` with `{ ok, mailboxes, failed, fetched, inserted,
+  results }`, and records each failure on that mailbox's row: a scheduler that retried on any non-2xx
+  would hammer a broken credential every minute.
+
+  `MAIL_VIEW_SYNC_SECONDS=0` makes every page view sync; anything above is a throttle, because each render
+  of the list is otherwise one IMAP session.
+
+- **The schedule copies every folder**, where a screen copies the one it is showing. That is the whole
+  reason it exists: a folder only refreshes on a page view, and nobody opens Archive, so Archive would
+  only ever be as current as the last time somebody looked. Deleted Items is still left alone — the
+  folder is listed, not copied — so a scheduled run cannot import thousands of messages somebody deleted
+  in Outlook. It inherits the same `APP_SYNC_LIMIT` ceiling of 200 messages per folder per run: a mailbox
+  five minutes behind catches up in the one run, a brand-new 2 000-message Inbox fills over about eleven,
+  and `npm run mail:sync -- --all-folders` is how to prime a fresh mirror without waiting for the timer.
+
+The three-way split exists because nothing in this deployment listens for mail: there is no IMAP `IDLE`
+daemon and no cron inside Next.js, and `exchange_mailboxes.last_sync_*` is written by whoever ran last. An
+`IDLE` worker (`scripts/mail-listen.mjs`, with `disableAutoIdle: true` already set in `imap-client.ts`) is
+the next step if five-minute latency ever matters.
+
 ### Screens
 
 | Route | Description |
 | --- | --- |
 | `/login` | Email + password sign-in (Server Action; works without JavaScript) |
 | `/dashboard` | Tinted counters (customers, contacts, communications, the last 30 days), a donut of customers by status and a bar chart of the top industries — both plain SVG, no chart library — a compliance/pipeline watchlist, and the 10 most recent communications. See [Dashboard](#dashboard) |
+| `/mail` | The mailbox as the CRM mirrors it: a rail of folders with their unread counts, a searchable page of envelopes, and a reading pane whose body is downloaded the first time a message is opened. Delete and Restore on every row (and in the reading pane) are `MOVE`s to and from Deleted Items, with a 14-day hold. See [Mail](#mail) |
 | `/customers` | Flexible data table (TanStack Table v9): per-column filters, sortable headers, whole-row click-through, column picker, bulk archive and per-user saved views |
 | `/customers/new` | Create a customer (shared form; the account number is allocated automatically) |
 | `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents (upload, preview, download, mark for deletion) |
@@ -614,6 +775,7 @@ Component, and there is no chart library in the dependency list.
 | `/settings/customer-statuses` | The customer status picklist: code, name, the badge colour, sort order and how many live customers hold each value. Anyone can add one (colour included); only an administrator can change, switch off or remove one |
 | `/settings/users` | **Administrators only**: the accounts that can sign in, with add / edit / delete in modals, temporary passwords, the admin flag, lockouts and who last signed in |
 | `/settings/access` | **Administrators only**: one switch per account between **All customers** and **Own + groups**, what that account would see today (its own, its groups' and the unassigned customers), its groups, and the trail of changes — see [Customer access](#customer-access) |
+| `/settings/mailboxes` | **Administrators only**: the mailboxes the CRM reads over IMAP — credentials stored encrypted, an IMAP and an SMTP endpoint per account, a health check that lists the folders and names the Sent folder, and the last mirror run. See [Mail](#mail) |
 | `/account/password` | Change your own password (forced prompt after an admin reset) |
 | `/reports` | The report builder: what a row is, which columns, which filters, grouping and totals, saved reports, CSV download and a link to the printable page — see [Reports](#reports) |
 | `/reports/print` | A report as a printable page, in the chrome-free `(print)` layout, with the filters written out and Print/save-as-PDF through the browser |
@@ -813,11 +975,211 @@ does to the folder.
 | `npm run db:migrate-quote-builder` | Idempotently add what the quote builder stores — `quote_types.layout`, `quote_items.columns` and `quotes.document_heading` / `greeting` / `site_address` (reads `scripts/sql/005_quote_builder.sql`) |
 | `npm run db:migrate-quote-deletion` | Idempotently add quote deletion — `quotes.delete_requested_at` / `delete_requested_by` (with their index and foreign key) and `quote_deletion_log` (reads `scripts/sql/006_quote_deletion.sql`) |
 | `npm run db:migrate-documents` | Idempotently add real document uploads — `documents.original_name` / `description`, `document_expiry_date` as a `DATETIME`, the mark-for-delete pair (with their index and foreign key) and `document_deletion_log` (reads `scripts/sql/013_documents.sql`) |
+| `npm run db:migrate-mail` | Idempotently prepare the mailbox mirror — `exchange_mailboxes.protocol` / `imap_*` / `smtp_*` / `sent_folder` / `owner_user_id` / `visibility` / `sync_*` and the `mail_folders`, `mail_messages`, `mail_attachments` tables (reads `scripts/sql/014_mail_sync.sql`). Existing mailboxes keep working: the new columns default to the EWS settings they already had |
+| `npm run db:migrate-mail-trash` | Idempotently add the trash hold — `mail_messages.deleted_at` / `deleted_from_folder_id` / `deleted_by`, their index, and `mail_folders.synced_uid`, the watermark that stops a restored message (which arrives at the *top* of its folder) from telling the next sync everything underneath is done (reads `scripts/sql/015_mail_trash.sql`). Backfills the watermark for folders that predate it. **Run it before deploying the code** |
+| `npm run mail:check -- --host <server> --user <login>` | Prove one mailbox over IMAP without touching the database: prints the server's capabilities and sign-in mechanisms, every folder with its uidValidity/uidNext, and the folder a sent copy would be filed to. Password comes from `MAIL_CHECK_PASSWORD` (or `.env`) so it stays out of the shell history. `--port`, `--starttls` and `--no-verify-tls` are available |
+| `npm run mail:sync` | Mirror a mailbox into `mail_folders` / `mail_messages` / `mail_attachments` — INBOX only unless `--all-folders` or `--folder <path>` (repeatable). Every mail folder is *listed* in the rail whether or not it is copied, and Calendar, Contacts, Tasks, Notes, Journal, Outbox and the Sync Issues tree are skipped entirely (`lib/exchange/folder-kind.ts`); Deleted Items is listed but not copied unless `--with-trash`. Reads from the stored watermark forwards, so it is re-runnable at any frequency; `--full` re-reads from UID 1, `--limit <n>` takes the oldest n, `--no-snippets` skips the 12 kB per message that produces the preview, and `--dry-run` connects and reads without writing. It also reconciles: a message deleted or moved in Outlook is forgotten here (IMAP has no "this left the folder" notification, only the current list of UIDs), and a trash pointer past its 14-day hold — or whose message has left Deleted Items — is dropped. `--no-reconcile` turns that off. Nothing is marked as read on the server (`BODY.PEEK`), and a folder that fails keeps its watermark so the next run retries it |
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
 | `npm run db:backfill-vtiger` | Fill status/industry/addresses/assignment/admins from Vtiger (`--status`, `--industry`, `--addresses`, `--assignment`, `--admins`, `--dry-run`). Re-runnable, and the repair tool to run after `node migration_plan.js --reset=YES` recreates customers |
 | `npm run db:sync-vtiger` | Copy **new** accounts, contacts, comments and mentions from Vtiger without touching what already exists (`--apply` to write, `--dry-run` is the default; `--overwrite-fields` to let Vtiger win on edited name/email/phone; `--archive-deleted` to soft-delete accounts Vtiger deleted; `--accounts`/`--contacts`/`--comments` to limit the sections; `--rollback-out=<file>` to save the undo SQL). Idempotent — re-run it freely |
+
+## Deploying to the Windows server
+
+The CRM runs on the Windows app server as an [NSSM](https://nssm.cc/) service wrapping `next start`,
+behind the reverse proxy that serves `crm.recman.com`, with **Task Scheduler** calling
+`/api/mail/sync` on a timer to keep the mail mirror fresh. Nothing here needs Vercel, and no part of
+the app depends on a request-scoped lifetime: the database pool, the single-flight sync map and the
+document folder all belong to the one long-running process.
+
+The commands below assume `D:\apps\curo` and port `3001` — the transport bridge keeps `3000`. Change
+both if the proxy forwards somewhere else, and keep the port in step with
+`scripts/mail-sync-task.cmd`.
+
+### 1. What has to be on the server
+
+A build is not just `.next`. Each of these is load-bearing:
+
+| Item | Why |
+| --- | --- |
+| `.next/` (built **here**, after `npm run build`) | The compiled app. Zip it *after* the build and leave out `.next\cache` and `.next\dev` — dev output is the bulk of the size and useless on a server |
+| `package.json`, `package-lock.json` | Next reads `package.json` at runtime; the lock is what makes `npm ci` reproducible |
+| `node_modules/` | `next start` loads `react`, `mysql2`, `imapflow`, `nodemailer`… from here. Either copy the folder or run `npm ci --omit=dev` on a machine that can reach npm. If the server has no internet, copy it |
+| `next.config.ts` | Read by `next start`, not only by the build. It carries `allowedOrigins` (without it every form action behind the proxy fails with *Invalid Server Actions request*) and the 26 MB body limit (without it uploads and composer attachments over 1 MB fail) |
+| `.env` | Loaded from the app folder at startup. Nothing in this app uses `NEXT_PUBLIC_*`, so **an env change needs a service restart, not a rebuild** |
+| `public/` | Logos and static assets — not part of `.next` |
+| `private/customer-documents/` | Uploaded customer paperwork, on disk rather than in MySQL. Created on first upload, so it needs to exist (and be writable) where `DOCUMENT_STORAGE_ROOT` points — by default `<app>\private\customer-documents` |
+| `scripts/`, `lib/`, `app/`, `components/`, `proxy.ts` … | Source. Not needed by `next start`, but copy the tree so the server matches git and the commands below can run there |
+| `scripts/mail-sync-task.cmd`, `mail-sync.headers` | The scheduled sync (step 6) |
+
+`scripts/` matters for more than tidiness: `npm run db:migrate-*`, `npm run mail:check` and
+`npm run mail:sync` run TypeScript from source through Node's type stripping, so they only work on
+the server when `scripts/` and `lib/` are both there.
+
+### 2. Node.js
+
+Install **Node.js 24 LTS**; the minimum is 22.18. Two things depend on it: `next.config.ts` is loaded
+by the server at startup, and `scripts/*.mjs` import the `lib/**/*.ts` modules directly. On Node 20
+that shows up as a config-load failure at `next start` and a `SyntaxError: Unexpected token 'export'`
+from the mail scripts — never as a build error, so it only bites once you deploy.
+
+### 3. `.env`
+
+Copy `.env.example` to `.env` in the app folder and fill it in. In order of how badly a wrong value
+hurts:
+
+| Variable | Value |
+| --- | --- |
+| `EMAIL_SECRET_KEY` | ⚠️ **The same key the mailboxes were saved with.** Mailbox passwords, the Brevo key and the webhook token are all sealed with it (AES-256-GCM). A different key on the server means every mailbox reports *"The stored password could not be decrypted with EMAIL_SECRET_KEY"* and each one has to be retyped on `/settings/mailboxes` |
+| `NEW_DB_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_NAME` | The MySQL the app uses. Outbound only — MySQL does not have to be on the app server |
+| `APP_URL` | `https://crm.recman.com`. Unsubscribe links and webhook registration refuse a loopback origin |
+| `JWT_SECRET` | Copy it from the old deployment, or every session is dropped at cut-over |
+| `MAIL_SYNC_TOKEN` | A long random string; the schedule presents it as a bearer token. Empty means `/api/mail/sync` answers **503** and no schedule can run. `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
+| `MAIL_VIEW_SYNC_SECONDS` | Leave unset (60). `0` syncs on every page view, which is one IMAP session per render |
+| `DOCUMENT_STORAGE_ROOT` | Leave unset while documents live in `<app>\private\customer-documents`. Set an absolute path to keep them on another volume or share; the service account then needs write access there |
+| `TRANSPORT_API_URL` / `TRANSPORT_BRIDGE_SECRET` | `http://localhost:3000` when the transport bridge is on the same box, otherwise its real URL. The secret must match what that app expects |
+| `SMTP_*`, `BREVO_*`, `MAIL_CHECK_PASSWORD` | Only the ones the features in use need; see `.env.example` |
+
+Do **not** set `NODE_ENV`: `next start` sets it to `production`, which is what makes the session
+cookie `Secure`. Opening the app over plain `http://server:3001` then looks like a sign-in that does
+not stick — browse `https://crm.recman.com`.
+
+### 4. Database
+
+Run the migrations in `scripts/sql/` order — `001` … `015` — against the deployed database. All of
+them are idempotent. `db:migrate-visibility` and `db:migrate-mail-trash` **must** run before the new
+code, because sign-in selects the column the first one adds:
+
+```powershell
+foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:migrate-catalogue',
+               'db:migrate-quote-builder','db:migrate-quote-deletion','db:migrate-reports',
+               'db:migrate-transport-bridge','db:migrate-visibility','db:migrate-campaigns',
+               'db:migrate-exchange','db:migrate-webhook-id','db:migrate-documents',
+               'db:migrate-mail','db:migrate-mail-trash') {
+  Write-Host "== $s"; npm run $s
+}
+npm run db:seed-lookups
+```
+
+The mail mirror is not created by a migration: `exchange_mailboxes` rows carry the sealed IMAP
+password and the `sync_enabled = 1` / `is_active = 1` pair the schedule filters on. A mailbox that
+exists only on the old database has to be added on `/settings/mailboxes` here.
+
+### 5. The service (NSSM)
+
+```powershell
+$app  = 'D:\apps\curo'
+$node = 'C:\Program Files\nodejs\node.exe'
+$nssm = 'C:\tools\nssm\nssm.exe'
+
+New-Item -ItemType Directory -Force "$app\logs" | Out-Null
+
+& $nssm install CuroCRM $node "$app\node_modules\next\dist\bin\next start -p 3001"
+& $nssm set CuroCRM AppDirectory        $app
+& $nssm set CuroCRM DisplayName         'Curo CRM'
+& $nssm set CuroCRM Start               SERVICE_AUTO_START
+& $nssm set CuroCRM AppStdout           "$app\logs\service.log"
+& $nssm set CuroCRM AppStderr           "$app\logs\service-error.log"
+& $nssm set CuroCRM AppRotateFiles      1
+& $nssm set CuroCRM AppRotateOnline     1
+& $nssm set CuroCRM AppRotateBytes      10485760
+& $nssm set CuroCRM AppExit Default     Restart
+& $nssm set CuroCRM AppRestartDelay     5000
+& $nssm set CuroCRM AppStopMethodConsole 3000
+
+& $nssm start CuroCRM
+& $nssm status CuroCRM        # SERVICE_RUNNING
+```
+
+Three details that are not obvious, and all three cost an evening if missed:
+
+- **Point NSSM at `node.exe` and the `next` bin, never at `npm.cmd`.** With `npm.cmd` the tracked
+  process is npm and the server is an untracked grandchild: stop leaves the port held by an orphan,
+  the service then looks "running but broken", and `AppExit … Restart` never fires because npm's exit
+  code is not the server's.
+- **`AppDirectory` is load-bearing here.** `.env` is resolved from it, and
+  `lib/document-storage.ts` writes `private/customer-documents` relative to `process.cwd()` — the
+  wrong directory means "missing NEW_DB_*" or documents landing in `C:\Windows\System32`.
+- **Bind stays on all interfaces** (the default), so a reverse proxy on another machine can reach it.
+  Open the firewall only to the proxy's address; this port must never face the internet directly.
+
+`LocalSystem` is enough for outbound MySQL, IMAP and SMTP. Use a domain account
+(`nssm set CuroCRM ObjectName "DOMAIN\svc_curo" "<password>"`) when MySQL grants are host+user
+restricted or `DOCUMENT_STORAGE_ROOT` is a UNC path.
+
+After editing `.env`: `nssm restart CuroCRM`. A rebuild is only needed when code changes.
+
+### 6. The mail sync task
+
+`scripts/mail-sync-task.cmd` is the schedule. It posts to the token-guarded route, appends the JSON
+answer to `logs\mail-sync.log`, and passes curl's exit code through, so Task Scheduler's *Last Run
+Result* goes red when the token is wrong instead of the mirror going quietly stale. The token itself
+lives in `mail-sync.headers` beside the app — one line, copied from `mail-sync.headers.example`,
+saved as **UTF-8 without a BOM** (a BOM turns the header name into a token nobody can type):
+
+```powershell
+$app = 'D:\apps\curo'
+'Authorization: Bearer <the MAIL_SYNC_TOKEN value>' |
+  Set-Content -LiteralPath "$app\mail-sync.headers" -Encoding Ascii -NoNewline
+
+# nothing but SYSTEM and Administrators may read it
+icacls "$app\mail-sync.headers" /inheritance:r /grant:r 'SYSTEM:(R)' 'Administrators:(R)'
+```
+
+Then the task. Create it, then fix the three settings `schtasks` cannot express:
+
+```powershell
+schtasks /Create /F /TN 'Curo Mail Sync' /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST `
+  /TR '"D:\apps\curo\scripts\mail-sync-task.cmd"'
+
+schtasks /Run /TN 'Curo Mail Sync'      # prove it once, by hand
+Get-Content "$app\logs\mail-sync.log" -Tail 20
+```
+
+In *Task Scheduler → Curo Mail Sync*:
+
+- **Run whether user is logged on or not**, so the task survives a sign-out.
+- **If the task is already running → Do not start a new instance.** Never two syncs at once.
+- **Stop the task if it runs longer than 30 minutes**; tighten to 10 once the first run has filled the
+  mirror.
+
+Do not add a retry-on-failure trigger. The route answers `200` on purpose when a mailbox fails (the
+failure is recorded on that mailbox's row and the walk continues), so a non-2xx means "wrong token or
+app down" — neither of which a retry fixes.
+
+Two notes on the alternatives:
+
+- **The CLI instead of the route** (`node scripts\mail-sync.mjs --all-folders`) works while the web app
+  is down, needs no token, and syncs every mailbox whether or not `sync_enabled` is set. It is a
+  second process with its own view of the single-flight map, so it can interleave with a page-view
+  sync.
+- **Both at once is wrong**: the two would advance the same watermark from different processes, and
+  that is the one race the map cannot see.
+
+### 7. Network, and the first five minutes
+
+Outbound from the app server: `mail.recman.com:143` (IMAP STARTTLS), `mail.recman.com:587` (SMTP),
+MySQL, and the transport bridge. Prove the mail path on the server itself before blaming the app —
+`mail:check` runs the same signing-in code the app does:
+
+```powershell
+Test-NetConnection mail.recman.com -Port 143
+npm run mail:check -- --host mail.recman.com --user 'rcm\<login>' --starttls
+```
+
+Then, in this order:
+
+1. `nssm status CuroCRM` → `SERVICE_RUNNING`; `curl.exe -I http://127.0.0.1:3001/login` → `200`.
+2. Sign in at `https://crm.recman.com` — proves the proxy and `allowedOrigins`.
+3. `/settings/mailboxes` lists the mailbox and its password reads back (the `EMAIL_SECRET_KEY` test).
+4. `/mail` renders the rail and says *Synced just now* (sync-on-view ran on the server).
+5. Open Archive, press **Sync now** (the Server Action path).
+6. Run `scripts\mail-sync-task.cmd` by hand: `logs\mail-sync.log` shows `folders`, `fetched` and
+   `inserted`; a second run shows `fetched: 0`.
+7. Open a message, download an attachment, delete a message and restore it.
+8. Send a test mail and confirm it appears in Sent.
+9. Reboot the server: the service returns by itself and the next scheduled tick still succeeds.
 
 ## Getting Started
 

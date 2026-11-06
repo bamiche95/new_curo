@@ -1,0 +1,619 @@
+'use server';
+
+/**
+ * Delete and Restore — the only two things this application asks a mail server to *change*.
+ *
+ * Both are the same operation in opposite directions: an IMAP `MOVE` of one message between two
+ * folders, followed by the database write that records where it went. Nothing is ever expunged.
+ * That is the whole design, and it is why Delete is safe to put on a hover: the worst outcome is
+ * a message in Deleted Items, which is where a mail client would have put it anyway.
+ *
+ * Sending is the third thing, and it is the one that leaves the building: `sendMailAction` hands
+ * a composed message to `lib/mail-send`, which delivers it over SMTP and files the copy in Sent
+ * Items. See that module for why the two halves are separate protocols.
+ *
+ * WHY MOVE AND NOT COPY-AND-STORE
+ *
+ * `MOVE` is one command, and with UIDPLUS — which this server advertises — it answers with the
+ * UID the message was given in its new folder. That answer is the difference between a mirror
+ * that stays in step and one that has to guess: the row is rewritten with the new folder and UID
+ * and the message is immediately addressable where it now lives.
+ *
+ * WHY THE SERVER GOES FIRST
+ *
+ * A row that says "in Deleted Items" when the server never moved anything is a lie that outlives
+ * the request. The reverse — a successful `MOVE` and a failed write — is self-healing, because
+ * the next sync reads the message from its new folder and inserts it there. So the order below
+ * is fixed: move, then record.
+ *
+ * Everything that can go wrong ends in a redirect with a short code (`?notice=`) that the page
+ * turns into a sentence in `role="alert"`. The code is never free text, so a URL cannot put
+ * words on the screen; and the redirect target is rebuilt from the form's own hidden fields, so
+ * there is no open redirect either.
+ */
+
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+
+import { verifySession } from '@/lib/auth/dal';
+import { mailboxCredentials } from '@/lib/data/exchange-mailboxes';
+import {
+  findMailFolder,
+  forgetMailMessage,
+  getMailMessage,
+  holdMailMessage,
+  listMirrorMailboxes,
+  mailAttachmentTarget,
+  restoreMailMessage,
+  type MirrorMessage,
+} from '@/lib/data/mail-mirror';
+import { describeImapFailure, withImapClient } from '@/lib/exchange/imap-client';
+import { bareAddress, composeSourceOf, entriesOf, textAlternative, threadingFor } from '@/lib/mail-compose';
+import { downloadAttachmentPart } from '@/lib/mail-attachment';
+import { extractInlineImages } from '@/lib/mail-inline-images';
+import { mailHref } from '@/lib/mail-links';
+import { sendMail, type OutgoingAttachment } from '@/lib/mail-send';
+import { syncMailboxById } from '@/lib/mail-sync';
+import { isHoldExpired } from '@/lib/mail-retention';
+
+/**
+ * What the form posted: the state of the screen the button was pressed on.
+ *
+ * Rebuilt from hidden inputs rather than from a `Referer` header, because the header is
+ * attacker-controlled and this value is used to build a redirect.
+ */
+type Screen = {
+  mailboxId: string;
+  folderPath: string;
+  page: number;
+  search: string;
+};
+
+function screenOf(formData: FormData): Screen {
+  const page = Number.parseInt(String(formData.get('page') ?? ''), 10);
+  return {
+    mailboxId: String(formData.get('mailbox') ?? '').trim(),
+    folderPath: String(formData.get('folder') ?? '').trim(),
+    page: Number.isFinite(page) && page > 0 ? page : 1,
+    // Long enough for any real search, short enough that a hand-written URL cannot make an
+    // enormous redirect.
+    search: String(formData.get('q') ?? '').slice(0, 120),
+  };
+}
+
+/**
+ * Back to the mail screen with a notice. Always closes the open message: after a delete its id
+ * is not where the reader left it, and after a restore it belongs to another folder.
+ */
+function backTo(screen: Screen, notice: string, detail?: string): never {
+  revalidatePath('/mail');
+
+  const href = mailHref({
+    mailboxId: screen.mailboxId,
+    folderPath: screen.folderPath,
+    search: screen.search,
+    page: screen.page,
+    notice,
+  });
+
+  // Only the server's own refusal is ever passed through, and only for `failed`: without it the
+  // person who pressed Delete gets "nothing happened" and no way to find out why. It is rendered
+  // as text, so it cannot bring markup with it.
+  redirect(
+    detail
+      ? `${href}${href.includes('?') ? '&' : '?'}why=${encodeURIComponent(detail.slice(0, 200))}`
+      : href
+  );
+}
+
+/** One message the signed-in person may act on, with who they are, or why there is none. */
+type LoadResult =
+  | { ok: true; message: MirrorMessage; userId: string }
+  | { ok: false; notice: string };
+
+async function messageFor(formData: FormData): Promise<LoadResult> {
+  const user = await verifySession();
+  const id = String(formData.get('messageId') ?? '').trim();
+  if (!id) return { ok: false, notice: 'gone' };
+
+  const message = await getMailMessage(id);
+  if (!message) return { ok: false, notice: 'gone' };
+
+  // The same rule the page applies before it shows a mailbox: the id is in the form, and a form
+  // is something a person can build.
+  const mailboxes = await listMirrorMailboxes(user);
+  if (!mailboxes.some((row) => row.id === message.mailboxId)) {
+    return { ok: false, notice: 'forbidden' };
+  }
+
+  return { ok: true, message, userId: user.id };
+}
+
+/** An open connection, as `withImapClient` hands it to the work callback. */
+type ImapSession = Parameters<Parameters<typeof withImapClient>[1]>[0];
+
+/**
+ * The UID a moved message has in its new folder, or `null` when the server would not say.
+ *
+ * Only reached on a server without UIDPLUS. `HEADER Message-ID` is the one identifier a message
+ * carries with it, so it is what the destination is asked about; the highest match wins, since a
+ * copy that appears twice is the newer one.
+ */
+async function uidByMessageId(
+  client: ImapSession,
+  path: string,
+  messageId: string | null
+): Promise<number | null> {
+  if (!messageId) return null;
+
+  const lock = await client.getMailboxLock(path);
+  try {
+    const found = await client.search({ header: { 'message-id': messageId } }, { uid: true });
+    if (!Array.isArray(found) || found.length === 0) return null;
+    return Math.max(...found);
+  } catch {
+    return null;
+  } finally {
+    lock.release();
+  }
+}
+
+/** Moves one message between two folders and reports the UID it now has. */
+async function moveMessage(input: {
+  mailboxId: string;
+  fromPath: string;
+  toPath: string;
+  uid: number;
+  messageId: string | null;
+}): Promise<{ ok: true; uid: number } | { ok: false; error: string }> {
+  const credentials = await mailboxCredentials(input.mailboxId);
+  if (!credentials.ok) return { ok: false, error: credentials.error };
+  if (credentials.protocol !== 'imap') {
+    return {
+      ok: false,
+      error:
+        'This mailbox is still set up over EWS, which cannot be changed from here. Switch it to IMAP.',
+    };
+  }
+
+  try {
+    return await withImapClient(credentials.settings, async (client) => {
+      const lock = await client.getMailboxLock(input.fromPath);
+      let movedUid: number | undefined;
+
+      try {
+        // `uid: true` makes both ends of the command UIDs, which is what the mirror stores.
+        const moved = await client.messageMove(String(input.uid), input.toPath, { uid: true });
+        if (moved === false) {
+          return {
+            ok: false as const,
+            error: `The server refused to move the message to ${input.toPath}.`,
+          };
+        }
+        movedUid = moved.uidMap?.get(input.uid);
+      } finally {
+        lock.release();
+      }
+
+      if (movedUid !== undefined) return { ok: true as const, uid: movedUid };
+
+      // No UIDPLUS, or a server that moved the message without answering where to. Ask the
+      // destination rather than leaving a row pointing at a UID that no longer exists there.
+      const found = await uidByMessageId(client, input.toPath, input.messageId);
+      if (found !== null) return { ok: true as const, uid: found };
+
+      return {
+        ok: false as const,
+        error: `The message was moved to ${input.toPath}, but the server did not say which message it is now.`,
+      };
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: describeImapFailure(error, {
+        host: credentials.settings.host,
+        port: credentials.settings.port,
+        secure: credentials.settings.secure,
+      }).error,
+    };
+  }
+}
+
+/**
+ * Delete: `MOVE` the message to Deleted Items and keep a pointer to it.
+ *
+ * The pointer is the row itself, rewritten to the trash folder's id and the UID the message was
+ * given there, with `deleted_at` starting the 14-day hold. Nothing is copied and nothing is
+ * destroyed — opening Deleted Items in Outlook shows the message exactly where this put it.
+ */
+export async function deleteMailAction(formData: FormData): Promise<void> {
+  const screen = screenOf(formData);
+  const loaded = await messageFor(formData);
+  if (!loaded.ok) backTo(screen, loaded.notice);
+
+  const { message, userId } = loaded;
+
+  // Already deleted: pressing the button twice, or in two tabs, is not an error.
+  if (message.deletedAt) backTo(screen, 'deleted');
+
+  const trash = await findMailFolder(message.mailboxId, { specialUse: 'trash' });
+  if (!trash) backTo(screen, 'no-trash');
+  if (trash.id === message.folderId) backTo(screen, 'deleted');
+
+  const moved = await moveMessage({
+    mailboxId: message.mailboxId,
+    fromPath: message.folderPath,
+    toPath: trash.path,
+    uid: message.uid,
+    messageId: message.messageId,
+  });
+
+  if (!moved.ok) backTo(screen, 'failed', moved.error);
+
+  try {
+    await holdMailMessage({
+      id: message.id,
+      trashFolderId: trash.id,
+      trashUid: moved.uid,
+      fromFolderId: message.folderId,
+      deletedBy: userId,
+    });
+  } catch {
+    // The message is in Deleted Items and the row still says it is not. Dropping the row is the
+    // honest repair: the next sync reads it from the trash folder and inserts it there, and the
+    // pointer is a convenience, not the message.
+    await forgetMailMessage(message.id).catch(() => undefined);
+    backTo(screen, 'deleted-unrecorded');
+  }
+
+  backTo(screen, 'deleted');
+}
+
+/**
+ * Restore: the same `MOVE`, back where it came from.
+ *
+ * `deleted_from_folder_id` is the whole reason this can be one command: the message returns to
+ * the folder it was taken from, not to INBOX, and its position in that folder is whatever the
+ * server gives it — which is what Outlook does for a message restored from its own bin.
+ */
+export async function restoreMailAction(formData: FormData): Promise<void> {
+  const screen = screenOf(formData);
+  const loaded = await messageFor(formData);
+  if (!loaded.ok) backTo(screen, loaded.notice);
+
+  const { message } = loaded;
+
+  // Nothing to restore: it was never deleted here, or the row has already been tidied up.
+  if (!message.deletedAt || !message.deletedFromFolderId) backTo(screen, 'gone');
+  // The hold is a promise with an end date. Past it the pointer may be swept at any moment, so
+  // the offer is withdrawn rather than raced.
+  if (isHoldExpired(message.deletedAt)) backTo(screen, 'expired');
+
+  const source = await findMailFolder(message.mailboxId, { id: message.deletedFromFolderId });
+  if (!source) backTo(screen, 'no-source');
+
+  const moved = await moveMessage({
+    mailboxId: message.mailboxId,
+    fromPath: message.folderPath,
+    toPath: source.path,
+    uid: message.uid,
+    messageId: message.messageId,
+  });
+
+  if (!moved.ok) backTo(screen, 'failed', moved.error);
+
+  try {
+    await restoreMailMessage({ id: message.id, folderId: source.id, uid: moved.uid });
+  } catch {
+    await forgetMailMessage(message.id).catch(() => undefined);
+    backTo(screen, 'restored-unrecorded');
+  }
+
+  backTo(screen, 'restored');
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Syncing
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * **Sync now**: ask the mailbox for whatever has arrived since the last run.
+ *
+ * The same `syncMailbox()` the CLI and the schedule use, so this button cannot disagree with
+ * either of them. It covers INBOX, Sent and Drafts, plus the folder on screen — pressing it while
+ * reading Archive should refresh Archive.
+ *
+ * A run that fails comes back with the server's own sentence in `why`, because "nothing happened"
+ * with no reason is the one answer that leaves somebody unable to act.
+ */
+export async function syncMailAction(formData: FormData): Promise<void> {
+  await verifySession();
+
+  const screen = screenOf(formData);
+  if (!screen.mailboxId) backTo(screen, 'sync-failed', 'No mailbox was named.');
+
+  const result = await syncMailboxById(screen.mailboxId, {
+    alsoFolder: screen.folderPath || undefined,
+  });
+
+  if (!result.ok) {
+    backTo(screen, 'sync-failed', result.problems[0] ?? 'The mailbox did not answer.');
+  }
+
+  backTo(screen, 'synced');
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Sending
+ * ------------------------------------------------------------------------------------------ */
+
+/** What the compose window gets back: one sentence, or two when the copy was not filed. */
+export type ComposeState = { error: string | null; note: string | null };
+
+/**
+ * The ceilings, all of them below what the mail server itself allows.
+ *
+ * The server accepts 36 MB of message. Base64 turns 25 MB of files into 34 MB, which is already
+ * close to that, and the Server Action carrying the upload is capped at 26 MB by `next.config.ts`.
+ * So the numbers here are about failing in this application's own words, one field away from the
+ * file that caused it, rather than a framework 413 or an Exchange refusal nobody can act on.
+ */
+const ATTACHMENT_ONE_MAX = 10 * 1024 * 1024;
+const ATTACHMENT_TOTAL_MAX = 25 * 1024 * 1024;
+const ATTACHMENTS_MAX = 20;
+
+/** Kept under the `mediumtext` the mirror stores (16 MB) and the reader will render. */
+const BODY_MAX = 1_000_000;
+
+/** The name a file is carried under: no folders, no control characters, nothing absurd. */
+function safeFilename(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? '';
+  const clean = base.replace(/[\u0000-\u001f\u007f"<>|:*?]/g, '').trim().slice(0, 150);
+  return clean || 'attachment';
+}
+
+/** The files that came with the form, read into memory, plus the pictures lifted from the body. */
+async function readAttachments(
+  formData: FormData,
+  pictures: OutgoingAttachment[]
+): Promise<{ ok: true; files: OutgoingAttachment[] } | { ok: false; error: string }> {
+  // A file input with nothing chosen still submits an empty File, so both halves are checked.
+  const posted = formData
+    .getAll('attachments')
+    .filter((entry): entry is File => entry instanceof File && entry.size > 0);
+
+  if (posted.length + pictures.length > ATTACHMENTS_MAX) {
+    return {
+      ok: false,
+      error: `That is ${posted.length + pictures.length} parts; one message may carry ${ATTACHMENTS_MAX}.`,
+    };
+  }
+
+  // The pictures count against the same ceiling as the files: the server weighs the finished
+  // message, not the two lists.
+  let total = pictures.reduce((sum, picture) => sum + picture.content.byteLength, 0);
+  if (total > ATTACHMENT_TOTAL_MAX) {
+    return { ok: false, error: PICTURES_TOO_HEAVY };
+  }
+
+  const files: OutgoingAttachment[] = [...pictures];
+
+  for (const file of posted) {
+    const name = safeFilename(file.name);
+    if (file.size > ATTACHMENT_ONE_MAX) {
+      return { ok: false, error: `"${name}" is larger than the 10 MB a single attachment may be.` };
+    }
+
+    total += file.size;
+    if (total > ATTACHMENT_TOTAL_MAX) {
+      return {
+        ok: false,
+        error: 'The attachments together are larger than the 25 MB one message may carry.',
+      };
+    }
+
+    files.push({
+      filename: name,
+      contentType: file.type || 'application/octet-stream',
+      content: Buffer.from(await file.arrayBuffer()),
+    });
+  }
+
+  return { ok: true, files };
+}
+
+const PICTURES_TOO_HEAVY =
+  'The pictures inside the message add up to more than the 25 MB one message may carry. Remove ' +
+  'one, or send it as a file instead.';
+
+/**
+ * The files a forward was told to carry along.
+ *
+ * Each id is checked twice before a byte is read: the part must belong to the message being
+ * forwarded (so a crafted form cannot pull an attachment out of somebody else's message) and the
+ * message must be in the mailbox the new one is being sent from. Only then is the server asked
+ * for the bytes, which is the expensive half.
+ */
+async function readOriginalAttachments(
+  formData: FormData,
+  source: MirrorMessage | undefined,
+  mailboxId: string
+): Promise<{ ok: true; files: OutgoingAttachment[] } | { ok: false; error: string }> {
+  const ids = formData
+    .getAll('originalAttachment')
+    .map((entry) => String(entry).trim())
+    .filter(Boolean);
+
+  if (ids.length === 0) return { ok: true, files: [] };
+  if (!source) {
+    return {
+      ok: false,
+      error: 'The message this forward came from is no longer in the mirror, so its files cannot be carried.',
+    };
+  }
+
+  const files: OutgoingAttachment[] = [];
+
+  for (const id of ids.slice(0, ATTACHMENTS_MAX)) {
+    const target = await mailAttachmentTarget(id);
+    if (!target || target.messageId !== source.id || target.mailboxId !== mailboxId) continue;
+
+    const part = await downloadAttachmentPart({
+      mailboxId,
+      folderPath: target.folderPath,
+      uid: target.uid,
+      partId: target.partId,
+    });
+
+    if (!part.ok) {
+      return {
+        ok: false,
+        error: `"${target.filename ?? 'One of the original files'}" could not be read from the server: ${part.error}`,
+      };
+    }
+
+    files.push({
+      filename: safeFilename(target.filename ?? `part-${target.partId}`),
+      contentType: target.contentType ?? 'application/octet-stream',
+      content: part.bytes,
+    });
+  }
+
+  return { ok: true, files };
+}
+
+
+/**
+ * Sends the message the compose window holds.
+ *
+ * A failure returns a sentence instead of redirecting, which is the one place in this file that
+ * does. The reason is the draft: a redirect would throw away everything somebody typed, and the
+ * most likely failures — a mistyped recipient, a file that is too large, an SMTP refusal — are
+ * exactly the ones worth fixing in the window that caused them. React keeps the fields as they
+ * were posted, so the message comes back intact with the reason above it.
+ *
+ * A success redirects to Sent Items with the new copy open. That is the proof the message went:
+ * the row was written from the server's own answer after the `APPEND`, so what appears on screen
+ * is the copy the server holds, not an assumption that one exists.
+ */
+export async function sendMailAction(
+  _previous: ComposeState,
+  formData: FormData
+): Promise<ComposeState> {
+  const refuse = (error: string): ComposeState => ({ error, note: null });
+
+  const user = await verifySession();
+  const screen = screenOf(formData);
+  if (!screen.mailboxId) return refuse('No mailbox was named, so there is nothing to send from.');
+
+  const mailboxes = await listMirrorMailboxes(user);
+  if (!mailboxes.some((row) => row.id === screen.mailboxId)) {
+    return refuse('That mailbox is not one you can send from.');
+  }
+
+  const to = entriesOf(String(formData.get('to') ?? ''));
+  const cc = entriesOf(String(formData.get('cc') ?? ''));
+  const bcc = entriesOf(String(formData.get('bcc') ?? ''));
+  const everyone = [...to, ...cc, ...bcc];
+
+  if (everyone.length === 0) return refuse('A message needs at least one recipient.');
+  if (everyone.length > 100) return refuse('That is more than 100 recipients, and this screen will not send to that many.');
+
+  const notAddresses = everyone.filter((entry) => bareAddress(entry) === null);
+  if (notAddresses.length > 0) {
+    return refuse(`This is not an email address: ${notAddresses.slice(0, 3).join(', ')}.`);
+  }
+
+  // A newline in a Subject would let a browser split the header, so it is flattened first.
+  const subject = String(formData.get('subject') ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 300);
+
+  // Pasted pictures leave the markup here: each becomes a real part with a Content-ID, which is
+  // the only form a mail client is guaranteed to draw (`lib/mail-inline-images`).
+  const lifted = extractInlineImages(String(formData.get('html') ?? '').slice(0, BODY_MAX));
+  const html = lifted.html.slice(0, BODY_MAX);
+  const text = textAlternative(html);
+
+  const attached = await readAttachments(
+    formData,
+    lifted.images.map((image) => ({
+      filename: image.filename,
+      contentType: image.contentType,
+      content: Buffer.from(image.base64, 'base64'),
+      cid: image.cid,
+    }))
+  );
+  if (!attached.ok) return refuse(attached.error);
+
+  if (lifted.oversized) {
+    return refuse(
+      'One of the pictures pasted into the message is larger than 5 MB, which is more than an ' +
+        'inline picture may be. Attach it as a file instead.'
+    );
+  }
+
+  if (!text.trim() && attached.files.length === 0) {
+    return refuse('There is nothing to send yet: write a message or attach a file.');
+  }
+
+  // Threading, only for a reply. A forward starts a conversation of its own, and a message whose
+  // source belongs to another mailbox gets no headers at all rather than headers about a stranger.
+  const mode = String(formData.get('mode') ?? 'new');
+  const sourceId = String(formData.get('sourceMessageId') ?? '').trim();
+  const source = sourceId ? await getMailMessage(sourceId) : undefined;
+  const threading =
+    (mode === 'reply' || mode === 'reply-all') && source && source.mailboxId === screen.mailboxId
+      ? threadingFor(composeSourceOf(source))
+      : { inReplyTo: null, references: [] };
+
+  const carried = await readOriginalAttachments(formData, source, screen.mailboxId);
+  if (!carried.ok) return refuse(carried.error);
+
+  const files = [...attached.files, ...carried.files];
+  if (files.length > ATTACHMENTS_MAX) {
+    return refuse(`That is ${files.length} parts; one message may carry ${ATTACHMENTS_MAX}.`);
+  }
+
+  const carriedBytes = files.reduce((sum, file) => sum + file.content.byteLength, 0);
+  if (carriedBytes > ATTACHMENT_TOTAL_MAX) {
+    return refuse(
+      'The message and the files it carries add up to more than the 25 MB one message may take.'
+    );
+  }
+
+  const result = await sendMail({
+    mailboxId: screen.mailboxId,
+    to,
+    cc,
+    bcc,
+    subject,
+    text,
+    html,
+    inReplyTo: threading.inReplyTo,
+    references: threading.references,
+    attachments: files,
+  });
+
+  if (!result.ok) return refuse(result.error);
+
+  revalidatePath('/mail');
+
+  const href = mailHref({
+    mailboxId: screen.mailboxId,
+    folderPath: result.sentFolder ?? screen.folderPath,
+    messageId: result.messageId ?? undefined,
+    notice: result.note ? 'sent-unfiled' : 'sent',
+  });
+
+  // The note is the one thing that may have gone wrong after the message was accepted, and it is
+  // only ever this module's own sentence — never anything a server said, which is why it travels
+  // through the same `why` the delete action uses.
+  redirect(
+    result.note
+      ? `${href}${href.includes('?') ? '&' : '?'}why=${encodeURIComponent(result.note.slice(0, 400))}`
+      : href
+  );
+}
+

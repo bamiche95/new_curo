@@ -8,6 +8,8 @@
 const DEFAULT_DB_PORT = 3307;
 const DEFAULT_SESSION_TTL_DAYS = 7;
 const DEFAULT_COOKIE_NAME = 'curo_session';
+/** A minute: long enough that clicking around the list does not open an IMAP session each time. */
+const DEFAULT_MAIL_VIEW_SYNC_SECONDS = 60;
 
 function required(name: string): string {
   const value = process.env[name];
@@ -70,3 +72,28 @@ export function emailSecretKey(): string | null {
   const value = process.env.EMAIL_SECRET_KEY;
   return value && value.trim() !== '' ? value.trim() : null;
 }
+
+/**
+ * The bearer token the scheduled `/api/mail/sync` route demands, or `null` when unset.
+ *
+ * `null` means the route answers 503 rather than 401: a deployment that has not configured a
+ * token has not turned the schedule on, and saying "wrong token" would send somebody looking for
+ * a typo in a value that does not exist yet.
+ */
+export function mailSyncToken(): string | null {
+  const value = process.env.MAIL_SYNC_TOKEN;
+  return value && value.trim() !== '' ? value.trim() : null;
+}
+
+/**
+ * How long a folder may sit unvisited before opening it in /mail syncs it first.
+ *
+ * Zero would sync on every render, including every click in the message list — the mirror is
+ * read on each of those, so the throttle is what keeps page views cheap. A negative or
+ * unparsable value falls back to the default rather than disabling the feature silently.
+ */
+export function mailViewSyncSeconds(): number {
+  const raw = Number(process.env.MAIL_VIEW_SYNC_SECONDS ?? DEFAULT_MAIL_VIEW_SYNC_SECONDS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_MAIL_VIEW_SYNC_SECONDS;
+}
+

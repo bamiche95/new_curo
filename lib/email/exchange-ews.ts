@@ -104,18 +104,66 @@ function describeEwsFailure(xml: string): string {
   return 'Exchange answered, but not with a result this check understands.';
 }
 
+/**
+ * The authentication schemes a 401 challenge advertises, spelled as the server spells them.
+ *
+ * `fetch` folds repeated `WWW-Authenticate` headers into one comma-separated value, so
+ * `Negotiate` and `NTLM` arrive as the single string `Negotiate, NTLM`. Each part is either
+ * `Scheme` or `Scheme <token>`; only the scheme name matters here.
+ */
+function authSchemes(challenge: string): string[] {
+  return challenge
+    .split(',')
+    .map((part) => part.trim().split(/\s+/)[0] ?? '')
+    .filter((scheme) => scheme.length > 0);
+}
+
+/**
+ * A 401 means one of two very different things, and only one of them is about the password.
+ *
+ * When Basic authentication is disabled on the EWS virtual directory, IIS rejects the
+ * request before it reads `Authorization` at all, offering only Negotiate and NTLM. Calling
+ * that "Exchange rejected the username and password" sends an administrator hunting for a
+ * wrong password that is in fact correct, so the challenge is read and the difference is
+ * reported instead.
+ */
+function describeUnauthorized(challenge: string): string {
+  const schemes = authSchemes(challenge);
+
+  if (schemes.length === 0) {
+    return 'Exchange answered HTTP 401 without challenging for credentials. Check the EWS URL and anything in front of Exchange that may be rewriting the request.';
+  }
+
+  if (!schemes.some((scheme) => scheme.toLowerCase() === 'basic')) {
+    return `Exchange answered HTTP 401 without offering Basic authentication (it offers ${schemes.join(', ')}), so the username and password were never checked. Enable Basic authentication on the EWS virtual directory — the credentials themselves are probably fine.`;
+  }
+
+  return 'Exchange rejected the username and password (HTTP 401).';
+}
+
+const SOAP_ACTION_PREFIX = 'http://schemas.microsoft.com/exchange/services/2006/messages/';
+
+/**
+ * POSTs one SOAP envelope, Basic-authenticated, and hands back what came with it.
+ *
+ * The `WWW-Authenticate` header is returned rather than discarded because a 401 carries the
+ * list of schemes Exchange will accept, and that list is what tells a disabled Basic
+ * provider apart from a genuinely wrong password.
+ */
 async function post(
   credentials: EwsCredentials,
+  action: 'GetFolder' | 'FindItem',
   body: string
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; challenge: string }> {
   let response: Response;
   try {
     response = await fetch(credentials.ewsUrl, {
       method: 'POST',
       headers: {
         'content-type': 'text/xml; charset=utf-8',
-        // The SOAPAction EWS expects when it is not inferred from the body.
-        soapaction: 'http://schemas.microsoft.com/exchange/services/2006/messages/GetFolder',
+        // The SOAPAction EWS expects when it is not inferred from the body. It has to name
+        // the operation in the body, so it is passed in rather than fixed at `GetFolder`.
+        soapaction: `${SOAP_ACTION_PREFIX}${action}`,
         authorization: `Basic ${Buffer.from(
           `${credentials.username}:${credentials.password}`,
           'utf8'
@@ -134,7 +182,12 @@ async function post(
     );
   }
 
-  return { status: response.status, text: await response.text() };
+  return {
+    status: response.status,
+    text: await response.text(),
+    // `''` when the server did not challenge at all.
+    challenge: response.headers.get('www-authenticate') ?? '',
+  };
 }
 
 /**
@@ -163,10 +216,10 @@ export async function checkMailbox(credentials: EwsCredentials): Promise<EwsChec
   }
 
   try {
-    const folder = await post(credentials, GET_FOLDER);
+    const folder = await post(credentials, 'GetFolder', GET_FOLDER);
 
     if (folder.status === 401) {
-      return { ok: false, message: 'Exchange rejected the username and password (HTTP 401).' };
+      return { ok: false, message: describeUnauthorized(folder.challenge) };
     }
     if (folder.status === 404) {
       return { ok: false, message: 'That URL is not an EWS endpoint (HTTP 404).' };
@@ -186,7 +239,10 @@ export async function checkMailbox(credentials: EwsCredentials): Promise<EwsChec
       return { ok: false, message: describeEwsFailure(folder.text) };
     }
 
-    const item = await post(credentials, FIND_ONE_ITEM);
+    const item = await post(credentials, 'FindItem', FIND_ONE_ITEM);
+    if (item.status === 401) {
+      return { ok: false, message: describeUnauthorized(item.challenge) };
+    }
     if (item.status !== 200 || responseCodes(item.text).some((code) => code !== 'NoError')) {
       return { ok: false, message: describeEwsFailure(item.text) };
     }

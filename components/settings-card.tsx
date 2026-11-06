@@ -14,7 +14,7 @@ const AREA_ICONS = {
   'Customer access': ShieldCheck,
   'Assignment groups': Layers3,
   'Email & campaigns': Mail,
-  'Exchange mailboxes': Inbox,
+  Mailboxes: Inbox,
 } as const;
 
 export type SettingsCardProps = {

@@ -104,9 +104,9 @@ export default async function SettingsPage() {
       adminOnly: true,
     },
     {
-      title: 'Exchange mailboxes',
+      title: 'Mailboxes',
       description:
-        'Mailboxes on your Exchange 2016 server, with the health check that proves the URL and the credentials work.',
+        'The mailboxes the CRM reads, with the check that proves the server and the credentials work and finds the Sent folder.',
       stat: `${formatNumber(mailboxCount)} configured`,
       href: '/settings/mailboxes',
       adminOnly: true,

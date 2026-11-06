@@ -44,3 +44,8 @@ next-env.d.ts
 # Kept beside the app, never in public/: every read goes through an authenticated route,
 # and a database dump on its own therefore reveals no customer paperwork.
 /private/
+
+# the scheduled mail sync: the bearer token it presents, and the logs the NSSM service
+# and the task write (see "Deploying to the Windows server" in the README)
+/mail-sync.headers
+/logs/

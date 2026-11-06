@@ -6,6 +6,13 @@ const nextConfig: NextConfig = {
   // cross-origin. Allow the hostname the app is actually browsed from in dev.
   allowedDevOrigins: ["crm.recman.com"],
 
+  // Nodemailer builds its transports by requiring the file named in the options, and
+  // `./lib/mail-composer` is a real CommonJS path inside the package. Bundling it makes
+  // Turbopack rewrite those requires, which turns a working `sendMail` into a missing
+  // module at runtime, so the package is loaded from node_modules instead. It stays
+  // server-side only: `lib/mail-send.ts` imports it under `server-only`.
+  serverExternalPackages: ["nodemailer"],
+
   experimental: {
     serverActions: {
       // Uploaded documents are sent through a Server Action, so the default 1 MB body

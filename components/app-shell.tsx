@@ -9,6 +9,7 @@ import {
   FileBarChart,
   FileMinus,
   FileText,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -42,6 +43,7 @@ const PRIMARY_LINKS: NavItem[] = [
 /** Everything else lives in the collapsible sidebar. */
 const SIDEBAR_LINKS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/mail', label: 'Mail', icon: Inbox },
   { href: '/reports', label: 'Reports', icon: FileBarChart },
   { href: '/campaigns', label: 'Campaigns', icon: Mail },
   { href: '/settings', label: 'Settings', icon: Settings2 },

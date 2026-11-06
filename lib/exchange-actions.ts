@@ -11,6 +11,7 @@ import {
   type MailboxInput,
 } from '@/lib/data/exchange-mailboxes';
 import { checkMailbox } from '@/lib/email/exchange-ews';
+import { probeMailbox } from '@/lib/exchange/imap-client';
 
 /** Shape of the mailbox form's result, consumed by `useActionState`. */
 export type MailboxFormState = {
@@ -26,7 +27,7 @@ export type MailboxCheckOutcome = { ok: boolean; message: string };
  * Creates or updates a mailbox.
  *
  * The password field is optional when editing: empty means "keep the stored one", so
- * correcting a URL never means re-typing a service account's password.
+ * correcting a host or a port never means re-typing a service account's password.
  */
 export async function saveMailboxAction(
   _previous: MailboxFormState,
@@ -38,7 +39,12 @@ export async function saveMailboxAction(
     email: String(formData.get('email') ?? ''),
     username: String(formData.get('username') ?? ''),
     password: String(formData.get('password') ?? ''),
-    ewsUrl: String(formData.get('ewsUrl') ?? ''),
+    imapHost: String(formData.get('imapHost') ?? ''),
+    imapPort: String(formData.get('imapPort') ?? ''),
+    imapSecure: formData.get('imapSecure') !== null,
+    smtpHost: String(formData.get('smtpHost') ?? ''),
+    smtpPort: String(formData.get('smtpPort') ?? ''),
+    smtpSecure: formData.get('smtpSecure') !== null,
     verifyTls: formData.get('verifyTls') !== null,
     isActive: formData.get('isActive') !== null,
   };
@@ -53,7 +59,12 @@ export async function saveMailboxAction(
         name: input.name,
         email: input.email,
         username: input.username,
-        ewsUrl: input.ewsUrl,
+        imapHost: input.imapHost,
+        imapPort: input.imapPort,
+        imapSecure: input.imapSecure ? 'on' : '',
+        smtpHost: input.smtpHost,
+        smtpPort: input.smtpPort,
+        smtpSecure: input.smtpSecure ? 'on' : '',
         verifyTls: input.verifyTls ? 'on' : '',
         isActive: input.isActive ? 'on' : '',
       },
@@ -67,11 +78,12 @@ export async function saveMailboxAction(
 }
 
 /**
- * Runs the EWS health check for one mailbox.
+ * Runs the health check for one mailbox and remembers the answer.
  *
- * Two requests, no message bodies, no changes on the Exchange side — this only proves the
- * URL, the credentials and the Inbox are usable. The outcome is stored so the list can
- * show when it last worked without asking Exchange again.
+ * Over IMAP that is one connection: sign in, list the folders, name the folder a sent copy
+ * would be filed to. A mailbox still on EWS gets the old pair of SOAP calls until somebody
+ * opens it and saves it. Either way the outcome is stored, so the list can show when it last
+ * worked without asking the server again.
  */
 export async function checkMailboxAction(mailboxId: string): Promise<MailboxCheckOutcome> {
   const user = await verifySession();
@@ -90,19 +102,58 @@ export async function checkMailboxAction(mailboxId: string): Promise<MailboxChec
     return { ok: false, message: credentials.error };
   }
 
-  const result = await checkMailbox(credentials.credentials);
-  const message =
-    result.ok && result.unreadCount !== null
-      ? `${result.message} ${result.unreadCount.toLocaleString('en-GB')} unread in the Inbox.`
-      : result.message;
+  let outcome: MailboxCheckOutcome;
+  // Left undefined for a protocol that cannot answer it, so a failure never wipes the folder
+  // a previous check discovered.
+  let sentFolder: string | null | undefined;
 
-  await recordMailboxCheck({ id, status: result.ok ? 'ok' : 'error', message }).catch(
-    () => undefined
-  );
+  if (credentials.protocol === 'imap') {
+    const probe = await probeMailbox(credentials.settings);
+
+    if (probe.ok) {
+      // Only folders that reported a count are summed: a server may answer without them, and
+      // "0 messages" would then be a claim the check has not made.
+      const counted = probe.folders.filter((folder) => folder.messageCount !== null);
+      const messages = counted.reduce((total, folder) => total + (folder.messageCount ?? 0), 0);
+      const story = counted.length
+        ? `${messages.toLocaleString('en-GB')} messages in ${counted.length} folder${
+            counted.length === 1 ? '' : 's'
+          }`
+        : `${probe.folders.length} folder${probe.folders.length === 1 ? '' : 's'}`;
+
+      sentFolder = probe.sentFolder;
+      outcome = {
+        ok: true,
+        message: `Signed in over IMAP. ${story}. ${
+          probe.sentFolder
+            ? `Sent copies will be filed to ${probe.sentFolder}.`
+            : 'No Sent folder was recognised, so a sent copy has nowhere to go yet.'
+        }`,
+      };
+    } else {
+      outcome = { ok: false, message: probe.error };
+    }
+  } else {
+    const result = await checkMailbox(credentials.credentials);
+    outcome = {
+      ok: result.ok,
+      message:
+        result.ok && result.unreadCount !== null
+          ? `${result.message} ${result.unreadCount.toLocaleString('en-GB')} unread in the Inbox.`
+          : result.message,
+    };
+  }
+
+  await recordMailboxCheck({
+    id,
+    status: outcome.ok ? 'ok' : 'error',
+    message: outcome.message,
+    sentFolder,
+  }).catch(() => undefined);
 
   revalidatePath('/settings/mailboxes');
 
-  return { ok: result.ok, message };
+  return outcome;
 }
 
 /** Removes one mailbox and the credentials stored with it. */

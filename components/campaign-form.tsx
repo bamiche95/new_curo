@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from 'react';
 
+import { RichTextEditor } from '@/components/rich-text-editor';
 import { saveCampaignAction, type CampaignFormState } from '@/lib/campaign-actions';
 
 const initialState: CampaignFormState = {};
@@ -33,19 +34,25 @@ export type CampaignFormProps = {
 /**
  * The composer.
  *
- * The body is written as HTML and previewed in a sandboxed frame — `sandbox=""` means
- * the preview cannot run a script, so a pasted snippet cannot act with the author's
- * session. The report is carried in hidden fields rather than re-derived here: the page
- * that rendered this form already resolved it from the URL, and the campaign must be
- * built from exactly that report.
+ * The body is written in a rich-text editor and previewed in a sandboxed frame —
+ * `sandbox=""` means the preview cannot run a script, so a pasted snippet cannot act
+ * with the author's session. Two other views sit beside it: the raw HTML, because a
+ * finished email is sometimes a table pasted in from elsewhere and a rich-text editor
+ * would flatten it, and the preview, which shows the body exactly as it will be wrapped.
+ *
+ * The report is carried in hidden fields rather than re-derived here: the page that
+ * rendered this form already resolved it from the URL, and the campaign must be built
+ * from exactly that report.
  */
 export function CampaignForm({ campaignId, mode, initial, report }: CampaignFormProps) {
   const [state, formAction, pending] = useActionState<CampaignFormState, FormData>(
     saveCampaignAction,
     initialState
   );
+  // One value feeds the editor, the HTML view and the preview, so the three cannot
+  // disagree about what is being saved.
   const [html, setHtml] = useState(initial.htmlBody);
-  const [tab, setTab] = useState<'write' | 'preview'>('write');
+  const [tab, setTab] = useState<'write' | 'html' | 'preview'>('write');
 
   return (
     <form action={formAction} className="space-y-5">
@@ -113,8 +120,10 @@ export function CampaignForm({ campaignId, mode, initial, report }: CampaignForm
 
       <div>
         <div className="flex items-center justify-between">
-          <label className={labelClasses} htmlFor="htmlBody">
-            Email body (HTML)
+          {/* Not `htmlFor`: a contenteditable region is not labelable, so the editor is
+              named by `aria-labelledby` pointing at this id instead. */}
+          <label id="htmlBody-label" className={labelClasses}>
+            Email body
           </label>
           <div className="flex gap-1">
             <button
@@ -126,6 +135,13 @@ export function CampaignForm({ campaignId, mode, initial, report }: CampaignForm
             </button>
             <button
               type="button"
+              className={tabClasses(tab === 'html')}
+              onClick={() => setTab('html')}
+            >
+              HTML
+            </button>
+            <button
+              type="button"
               className={tabClasses(tab === 'preview')}
               onClick={() => setTab('preview')}
             >
@@ -134,15 +150,26 @@ export function CampaignForm({ campaignId, mode, initial, report }: CampaignForm
           </div>
         </div>
 
-        <textarea
-          id="htmlBody"
-          name="htmlBody"
-          required
-          rows={16}
-          value={html}
-          onChange={(event) => setHtml(event.target.value)}
-          className={`${inputClasses} font-mono text-xs`}
-        />
+        {/* Hidden rather than unmounted: switching tabs must not lose the caret, the
+            selection or the undo history. A `display:none` field is still submitted. */}
+        <div className={tab === 'write' ? undefined : 'hidden'}>
+          <RichTextEditor
+            name="htmlBody"
+            value={html}
+            onChange={setHtml}
+            labelId="htmlBody-label"
+          />
+        </div>
+
+        {tab === 'html' ? (
+          <textarea
+            aria-labelledby="htmlBody-label"
+            rows={16}
+            value={html}
+            onChange={(event) => setHtml(event.target.value)}
+            className={`${inputClasses} font-mono text-xs`}
+          />
+        ) : null}
 
         {tab === 'preview' ? (
           <iframe
@@ -154,8 +181,9 @@ export function CampaignForm({ campaignId, mode, initial, report }: CampaignForm
         ) : null}
 
         <p className={hintClasses}>
-          Everything below the body is added automatically: the unsubscribe link and the footer
-          note. Keep tables and inline styles — Outlook ignores almost everything else.
+          The toolbar keeps the markup simple enough for Outlook — and the HTML view is there for
+          an email built elsewhere. The unsubscribe link and the footer note are added
+          automatically.
         </p>
       </div>
 

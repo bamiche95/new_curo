@@ -12,6 +12,10 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
+    // The exchange modules are loaded by plain Node as well as by the app, and Node resolves a
+    // relative import only when it spells the extension out — so `lib/exchange/mail-sync-runner.ts`
+    // imports its siblings as `./mail-sync.ts`. Legal here because `noEmit` is on.
+    "allowImportingTsExtensions": true,
     "incremental": true,
     "plugins": [
       {

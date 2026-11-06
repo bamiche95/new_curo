@@ -6,15 +6,15 @@ import { verifyAdminPage } from '@/lib/auth/dal';
 import { listMailboxes } from '@/lib/data/exchange-mailboxes';
 
 export const metadata: Metadata = {
-  title: 'Exchange mailboxes',
+  title: 'Mailboxes',
 };
 
 /**
- * The Exchange 2016 mailboxes the CRM may one day use.
+ * The mailboxes the CRM reads.
  *
- * This screen is honest about being a foundation: it stores credentials (encrypted) and
- * runs a health check, and it says so. Sending through Exchange and reading replies are
- * later work, and promising them here would be a promise the code does not keep.
+ * This screen is honest about being a foundation: it stores credentials (encrypted) and runs a
+ * health check, and it says so. Reading mail into the CRM and sending through SMTP are later
+ * work, and promising them here would be a promise the code does not keep.
  */
 export default async function MailboxesPage() {
   await verifyAdminPage();
@@ -27,21 +27,42 @@ export default async function MailboxesPage() {
           ← Settings
         </Link>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-          Exchange mailboxes
+          Mailboxes
         </h1>
         <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-          Mailboxes on your Exchange 2016 server. Today these are used for one thing: verifying
-          that the server, the credentials and the Inbox work. Nothing is sent from them yet and no
-          message is read.
+          The mailboxes the CRM reads over IMAP. An administrator saves the credentials here and
+          the check proves the server, the password and the folders work;{' '}
+          <code className="text-xs">npm run mail:sync</code> then mirrors the folders into the CRM,
+          which is what <Link href="/mail" className="underline">Mail</Link> shows. Nothing is sent
+          from here yet.
+        </p>
+        <p className="mt-2 text-sm">
+          <Link href="/mail" className="crm-secondary-button inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition">
+            Open the mailbox →
+          </Link>
         </p>
       </div>
 
       <section className="rounded-xl border border-zinc-200 bg-zinc-50 px-5 py-4 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
         <h2 className="font-semibold text-zinc-900 dark:text-zinc-50">What the check does</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>Two SOAP calls to EWS: <code className="text-xs">GetFolder</code> on the Inbox, then <code className="text-xs">FindItem</code> for one item.</li>
-          <li>HTTPS only, TLS always verified — a certificate problem is reported, never bypassed.</li>
-          <li>Passwords are stored with AES-256-GCM under <code className="text-xs">EMAIL_SECRET_KEY</code> and are never shown again.</li>
+          <li>
+            One IMAP connection: sign in, <code className="text-xs">LIST</code> the folders, then
+            remember the one flagged <code className="text-xs">\Sent</code> — or the one simply
+            called Sent — so a sent copy has a home.
+          </li>
+          <li>
+            TLS from the first byte on 993, with the certificate verified — a certificate problem
+            is reported, never bypassed.
+          </li>
+          <li>
+            Passwords are stored with AES-256-GCM under{' '}
+            <code className="text-xs">EMAIL_SECRET_KEY</code> and are never shown again.
+          </li>
+          <li>
+            A mailbox saved before IMAP keeps its EWS check until it is switched over with{' '}
+            <em>Switch to IMAP</em>.
+          </li>
         </ul>
       </section>
 
