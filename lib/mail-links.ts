@@ -15,9 +15,9 @@ export type MailLinkState = {
   search?: string;
   messageId?: string;
   /**
-   * A short code saying what the last action did — `deleted`, `restored`, `gone` or `failed`.
-   * A code and not a sentence: the page owns the words, so a URL cannot put arbitrary text on
-   * the screen, and only the states this application can actually reach are ever shown.
+   * A short code saying what the last action did — `deleted`, `restored`, `unread`, `gone` or
+   * `failed`. A code and not a sentence: the page owns the words, so a URL cannot put arbitrary
+   * text on the screen, and only the states this application can actually reach are ever shown.
    */
   notice?: string;
   /**

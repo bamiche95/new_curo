@@ -25,8 +25,10 @@
  *
  * Reads, per folder, the UID range the mirror does not have yet (see `syncFolder` in
  * lib/exchange/mail-sync.ts for why UIDs and not a timestamp), and upserts the envelopes in
- * batches of 200. Nothing is marked as read on the server (`BODY.PEEK`), no message body is
- * stored, and a folder that fails leaves its watermark untouched so the next run retries it.
+ * batches of 200. The sync never changes a flag on the server: it reads with `BODY.PEEK`, records
+ * the `\Seen` the server already holds, and stores no message body. Opening a message in the app
+ * is what sets `\Seen`, in `lib/mail-read.ts`. A folder that fails leaves its watermark untouched,
+ * so the next run retries it.
  *
  * WHICH FOLDERS
  *

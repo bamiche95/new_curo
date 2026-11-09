@@ -5,8 +5,12 @@
  * words of a message are not: they are 20 kB to 2 MB each, and a mailbox of two thousand
  * messages would be a hundred megabytes of storage for mail nobody opened. So the body is
  * downloaded the first time somebody opens the message — with `BODY.PEEK[]`, which fetches the
- * whole message and still leaves its `\Seen` flag exactly as the server had it — and stored,
- * so the second open costs a query instead of a round trip.
+ * whole message without touching a flag of its own — and stored, so the second open costs a query
+ * instead of a round trip.
+ *
+ * The `\Seen` flag is therefore *not* this module's business, in either direction: a peek is what
+ * lets one message be read without every other client on the mailbox seeing a change, and the flag
+ * is set separately by `lib/mail-read` when the open that asked for this body is a real one.
  *
  * `body_fetched_at` is the marker: set once the fetch has run, whatever it returned. A message
  * that carries only an attachment genuinely has no body, and fetching it again on every open

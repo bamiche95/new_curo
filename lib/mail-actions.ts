@@ -1,14 +1,21 @@
 'use server';
 
 /**
- * Delete and Restore — the only two things this application asks a mail server to *change*.
+ * Delete, Restore and Mark as unread — the three things this application asks a mail server to
+ * *change* about one message.
  *
- * Both are the same operation in opposite directions: an IMAP `MOVE` of one message between two
- * folders, followed by the database write that records where it went. Nothing is ever expunged.
+ * Two of them are the same operation in opposite directions: an IMAP `MOVE` of one message between
+ * two folders, followed by the database write that records where it went. Nothing is ever expunged.
  * That is the whole design, and it is why Delete is safe to put on a hover: the worst outcome is
  * a message in Deleted Items, which is where a mail client would have put it anyway.
  *
- * Sending is the third thing, and it is the one that leaves the building: `sendMailAction` hands
+ * The third changes no folder at all and only a flag: `markUnreadMailAction` clears `\Seen` on the
+ * server and recounts the folder, so a message that was read by mistake goes back to being one to
+ * come back to. Its mirror image — setting `\Seen` when a message is opened — has no action,
+ * because it is not something anybody asks for: it happens on the page render itself, in
+ * `lib/mail-read`, and this module owns the other direction of the same command.
+ *
+ * Sending is the fourth thing, and it is the one that leaves the building: `sendMailAction` hands
  * a composed message to `lib/mail-send`, which delivers it over SMTP and files the copy in Sent
  * Items. See that module for why the two halves are separate protocols.
  *
@@ -24,7 +31,9 @@
  * A row that says "in Deleted Items" when the server never moved anything is a lie that outlives
  * the request. The reverse — a successful `MOVE` and a failed write — is self-healing, because
  * the next sync reads the message from its new folder and inserts it there. So the order below
- * is fixed: move, then record.
+ * is fixed: move, then record. Flags follow the same rule and for a sharper reason: the sync
+ * re-upserts `is_seen` from the server's own flags, so a row written before the `STORE` would be
+ * reverted by the next run. Store the flag, then record it.
  *
  * Everything that can go wrong ends in a redirect with a short code (`?notice=`) that the page
  * turns into a sentence in `role="alert"`. The code is never free text, so a URL cannot put
@@ -52,6 +61,7 @@ import { bareAddress, composeSourceOf, entriesOf, textAlternative, threadingFor 
 import { downloadAttachmentPart } from '@/lib/mail-attachment';
 import { extractInlineImages } from '@/lib/mail-inline-images';
 import { mailHref } from '@/lib/mail-links';
+import { markMessageUnread } from '@/lib/mail-read';
 import { sendMail, type OutgoingAttachment } from '@/lib/mail-send';
 import { syncMailboxById } from '@/lib/mail-sync';
 import { isHoldExpired } from '@/lib/mail-retention';
@@ -67,6 +77,12 @@ type Screen = {
   folderPath: string;
   page: number;
   search: string;
+  /**
+   * The message the button belonged to, so an action that leaves the message where it is can put
+   * it back in the reading pane. Only `markUnreadMailAction` asks for that; a `MOVE` invalidates
+   * the id it was given.
+   */
+  messageId: string;
 };
 
 function screenOf(formData: FormData): Screen {
@@ -78,14 +94,24 @@ function screenOf(formData: FormData): Screen {
     // Long enough for any real search, short enough that a hand-written URL cannot make an
     // enormous redirect.
     search: String(formData.get('q') ?? '').slice(0, 120),
+    messageId: String(formData.get('messageId') ?? '').trim().slice(0, 64),
   };
 }
 
 /**
- * Back to the mail screen with a notice. Always closes the open message: after a delete its id
- * is not where the reader left it, and after a restore it belongs to another folder.
+ * Back to the mail screen with a notice.
+ *
+ * Closes the open message by default: after a delete its id is not where the reader left it, and
+ * after a restore it belongs to another folder. `keep: 'open'` is for an action that changed
+ * nothing about where the message is — clearing a read flag — and it reopens the same message, so
+ * the pane somebody pressed the button in stays where it was.
  */
-function backTo(screen: Screen, notice: string, detail?: string): never {
+function backTo(
+  screen: Screen,
+  notice: string,
+  detail?: string,
+  keep: 'open' | 'closed' = 'closed'
+): never {
   revalidatePath('/mail');
 
   const href = mailHref({
@@ -93,6 +119,7 @@ function backTo(screen: Screen, notice: string, detail?: string): never {
     folderPath: screen.folderPath,
     search: screen.search,
     page: screen.page,
+    messageId: keep === 'open' ? screen.messageId || undefined : undefined,
     notice,
   });
 
@@ -310,6 +337,37 @@ export async function restoreMailAction(formData: FormData): Promise<void> {
   }
 
   backTo(screen, 'restored');
+}
+
+/**
+ * Mark as unread: clear `\Seen` on the server and put the message back in the list's unread set.
+ *
+ * The order is the same as everywhere else in this file — `markMessageUnread` runs the `STORE`
+ * first and only then writes the row and recounts the folder — so by the time this redirect is
+ * followed, the dot is back on the row and the badge is back on the folder.
+ *
+ * The redirect keeps the message open, and says so twice: with `messageId`, and with the notice
+ * code `unread`. The page reads that pair as "this open *is* the answer to the press" and does not
+ * run its own mark-as-read on the render (`app/(dashboard)/mail/page.tsx`, `keepUnread`). Without
+ * that exception the button would do nothing at all: the message would be marked unread here and
+ * marked read again one render later, which is why the two directions cannot be built separately.
+ */
+export async function markUnreadMailAction(formData: FormData): Promise<void> {
+  const screen = screenOf(formData);
+  const loaded = await messageFor(formData);
+  if (!loaded.ok) backTo(screen, loaded.notice);
+
+  const { message } = loaded;
+
+  // Already unread: pressing the button twice, or in two tabs, is not an error.
+  if (!message.isSeen) backTo(screen, 'unread', undefined, 'open');
+
+  const result = await markMessageUnread(message);
+  // A refusal changed nothing, so the pane stays open to say why rather than closing on the
+  // message the person was trying to put back.
+  if (!result.ok) backTo(screen, 'flag-failed', result.error, 'open');
+
+  backTo(screen, 'unread', undefined, 'open');
 }
 
 /* ------------------------------------------------------------------------------------------

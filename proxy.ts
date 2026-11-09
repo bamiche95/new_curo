@@ -77,7 +77,12 @@ export default async function proxy(request: NextRequest) {
 
 export const config = {
   // Run on everything except Next.js internals, the favicon and static assets.
+  //
+  // `webmanifest` is in the list because the manifest is public metadata about the application —
+  // its name and its icons — and a `/manifest.webmanifest` that answered 307 to `/login` would make
+  // the install prompt fail on the very page somebody installs from. `js` covers `/sw.js`, which a
+  // browser fetches before there is any session at all.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|map|txt|woff|woff2|ttf)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|map|txt|webmanifest|woff|woff2|ttf)$).*)',
   ],
 };

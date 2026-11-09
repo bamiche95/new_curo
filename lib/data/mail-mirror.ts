@@ -20,6 +20,7 @@ import {
   attachmentInsertRows,
   attachmentUpsertParams,
   attachmentUpsertSql,
+  FOLDER_UNREAD,
   messageIdsByUidSql,
   messageInsertRows,
   messageUpsertParams,
@@ -706,4 +707,43 @@ export async function restoreMailMessage(input: {
 export async function forgetMailMessage(id: string): Promise<void> {
   await run('DELETE FROM mail_attachments WHERE mail_message_id = ?', [id]);
   await run('DELETE FROM mail_messages WHERE id = ?', [id]);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * The read flag
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * The two writes behind "opening a message marks it read" and "mark it unread again".
+ *
+ * Dumb in the same way the rest of this module is: the `\Seen` flag is set (or cleared) on the
+ * server first, in `lib/mail-read`, and these only record what the server now holds. The folder is
+ * recounted here rather than by the caller because the rail's badge is a `COUNT(*)` of
+ * `is_seen = 0` over this table — without it the dot would leave the row while the badge kept its
+ * old total. `FOLDER_UNREAD` is the same statement the sync runs after a folder, so the two paths
+ * cannot disagree about what a count means.
+ *
+ * `AND is_seen = <the opposite>` is what makes a double submit harmless: the second write changes
+ * no row, and the recount runs anyway because running it twice costs one indexed count.
+ */
+export async function markMailMessageSeen(input: { id: string; folderId: string }): Promise<void> {
+  await setMailMessageSeen(input, 1);
+}
+
+/** The same write in the other direction: the row is unread again, and its folder knows. */
+export async function markMailMessageUnseen(input: { id: string; folderId: string }): Promise<void> {
+  await setMailMessageSeen(input, 0);
+}
+
+async function setMailMessageSeen(
+  input: { id: string; folderId: string },
+  seen: 0 | 1
+): Promise<void> {
+  await run('UPDATE mail_messages SET is_seen = ?, updated_at = ? WHERE id = ? AND is_seen = ?', [
+    seen,
+    new Date(),
+    input.id,
+    seen === 1 ? 0 : 1,
+  ]);
+  await run(FOLDER_UNREAD, [input.folderId]);
 }

@@ -40,7 +40,8 @@ const DEFAULT_BATCH_SIZE = 200;
  * How much of each message is downloaded for the snippet: the header block plus the first
  * lines of the body. The headers come free with it — `References` lives there, which is the
  * only way to know the root of a conversation without opening the message — and `BODY.PEEK`
- * means nothing is marked `\Seen` on the server.
+ * means this walk never marks anything `\Seen`: the sync records the flag the server already
+ * holds, and only `lib/mail-read` ever changes one.
  *
  * 12 kB rather than 2 kB because the window has to hold the headers *and* something readable:
  * a message that has been through five relays spends 9 kB on `Received` and `Authentication-

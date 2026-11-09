@@ -85,8 +85,28 @@ const SENT_FOLDER_NAMES = [
   'gesendete objekte',
 ];
 
+/**
+ * Timing overrides for the one caller that idles: `scripts/mail-listen.mjs`.
+ *
+ * Both values are deliberately not options on the settings screen, because neither is a fact
+ * about the mailbox — they are facts about what the connection is being used for.
+ */
+export type ImapClientOverrides = {
+  /** How long a quiet socket may stay quiet. The default is right for run-a-command callers. */
+  socketTimeout?: number;
+  /**
+   * How often the client breaks and re-arms IDLE, in milliseconds. Unset means never, and a
+   * server is then free to close a session that has idled for around half an hour (RFC 9051,
+   * and Exchange does exactly that).
+   */
+  maxIdleTime?: number;
+};
+
 /** Builds the client. Nothing is sent until `connect()` is called. */
-export function createImapClient(settings: ImapConnectionSettings): ImapFlow {
+export function createImapClient(
+  settings: ImapConnectionSettings,
+  overrides: ImapClientOverrides = {}
+): ImapFlow {
   return new ImapFlow({
     host: settings.host,
     port: settings.port,
@@ -103,7 +123,10 @@ export function createImapClient(settings: ImapConnectionSettings): ImapFlow {
     disableAutoIdle: true,
     connectionTimeout: CONNECT_TIMEOUT_MS,
     greetingTimeout: CONNECT_TIMEOUT_MS,
-    socketTimeout: SOCKET_TIMEOUT_MS,
+    socketTimeout: overrides.socketTimeout ?? SOCKET_TIMEOUT_MS,
+    // Passed through as `undefined` for every caller that does not idle, which is imapflow's
+    // own default ("never break IDLE").
+    maxIdleTime: overrides.maxIdleTime,
   });
 }
 

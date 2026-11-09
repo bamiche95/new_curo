@@ -44,9 +44,10 @@ function itemClasses(active: boolean): string {
  * The folder rail.
  *
  * Only folders the mirror knows about are listed, and the count on the right is what the mirror
- * holds: the unread count from the last sync, or a warning dot for a folder the server has
- * messages in and the sync has not copied yet. Deleted Items is a third state — listed, never
- * copied — and says so rather than showing a number that is not the mirror's.
+ * holds: the unread count (set by the sync from the server's flags, and moved by opening a message
+ * or marking it unread again), or a warning dot for a folder the server has messages in and the
+ * sync has not copied yet. Deleted Items is a third state — listed, never copied — and says so
+ * rather than showing a number that is not the mirror's.
  *
  * Nested folders are indented by the depth the server reported, so `INBOX/Jake` reads as a child
  * of INBOX. A folder that holds no mail at all (a calendar somebody mirrored by hand) is hidden
@@ -134,7 +135,7 @@ export function MailFolderRail({
                       ? 'bg-white/20 text-white'
                       : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                   }`}
-                  title={`${formatNumber(unread)} unread at the last sync`}
+                  title={`${formatNumber(unread)} unread in the mailbox`}
                 >
                   {formatNumber(unread)}
                 </span>

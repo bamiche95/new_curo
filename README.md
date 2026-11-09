@@ -593,7 +593,8 @@ in the middle, and the message somebody opened on the right. Every pane's state 
 goes where it looks like it goes, and nothing needs client state.
 
 - The **rail** lists the folders from `mail_folders` in the order a mail client uses, with the unread
-  count from the last sync. That order comes from `special_use` — inbox, drafts, sent, archive, junk,
+  count the mirror holds — the sync sets it from the server's flags, and opening a message or marking
+  it unread again moves it. That order comes from `special_use` — inbox, drafts, sent, archive, junk,
   trash, flagged, then everything else by path — and never from the name, because Exchange calls the bin
   "Deleted Items" and a translated mailbox calls it something else again. A nested folder (`INBOX/Jake`)
   is indented under its parent rather than sorted to the bottom of the list. A folder the sync has not
@@ -603,11 +604,17 @@ goes where it looks like it goes, and nothing needs client state.
   rows cannot swap places between pages). Search covers subject, sender and snippet, with `%` and `_`
   escaped. It never reads a body: those two columns are `mediumtext`. A partly mirrored folder shows
   *"300 of 871 mirrored"* rather than a count that looks complete.
-- **Opening a message** is the one read that talks to a mail server. `lib/exchange/mail-body.ts`
-  downloads the message with `BODY.PEEK[]` — so the `\Seen` flag stays exactly as Outlook left it —
-  splits it with `bodyFromSource()` in the sync's own MIME walk (same charset, transfer-encoding and
-  buffer-only boundary as the snippet), and stores both halves with `body_fetched_at`. Every later open
-  is a query. The HTML is rendered in a `sandbox=""` frame — no scripts, no navigation out of the frame,
+- **Opening a message** marks it read. `lib/mail-read.ts` sends one `STORE` of `\Seen` for that UID
+  and then records it in the mirror, so the dot on the row and the count on the folder are right in
+  the same response; the same module clears the flag when the reading pane's **Mark as unread** is
+  pressed. Both go to the server first, because the sync re-upserts `is_seen` from the server's own
+  flags — a mirror-only write would be reverted by the next run. Composing a reply is not an open
+  and does not touch the flag, and neither does the render that answers a Mark-as-unread press.
+- **The body** is the other thing an open costs: `lib/exchange/mail-body.ts` downloads it with
+  `BODY.PEEK[]`, which fetches a message without setting a flag of its own, splits it with
+  `bodyFromSource()` in the sync's own MIME walk (same charset, transfer-encoding and buffer-only
+  boundary as the snippet), and stores both halves with `body_fetched_at`. Every later open is a
+  query. The HTML is rendered in a `sandbox=""` frame — no scripts, no navigation out of the frame,
   no access to this origin — and a message that carries only an attachment says so rather than
   rendering its bytes as text.
 - **Attachments** are listed from `mail_attachments` (name, size, inline or not), and each one downloads
@@ -615,8 +622,8 @@ goes where it looks like it goes, and nothing needs client state.
   that route reads the one part off the server with `client.download(uid, part_id, { uid: true })`. An
   inline picture is drawn in the frame instead — its `cid:` reference is rewritten to the same route
   (signed, because a `sandbox=""` frame sends no cookie).
-- The **mirror** is filled by `npm run mail:sync`, and kept fresh by the page itself — see
-  [Keeping the mirror fresh](#keeping-the-mirror-fresh). A mailbox belongs to the account whose address
+- The **mirror** is filled by `npm run mail:sync`, and kept fresh by the listener and by the page itself —
+  see [Keeping the mirror fresh](#keeping-the-mirror-fresh). A mailbox belongs to the account whose address
   it carries, is `shared`, or is owned by the signed-in user; an unowned private mailbox is left to
   administrators until it is handed to somebody.
 
@@ -695,11 +702,12 @@ is still missing.
 
 #### Keeping the mirror fresh
 
-A mirror is only as useful as its last run, so there are three ways to run one and **one implementation
-behind all three** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
+A mirror is only as useful as its last run, so there are four ways to run one and **one implementation
+behind all four** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
 
 | How | What it copies |
 | --- | --- |
+| `npm run mail:listen` (IMAP `IDLE`) | INBOX and Sent Items within seconds of the server saying the folder changed; **every folder that holds mail** on the sweep (`--interval`, default five minutes) |
 | Opening `/mail` | the folder on screen, if it has not been synced for `MAIL_VIEW_SYNC_SECONDS` (default 60) |
 | **Sync now** in the rail | INBOX + Sent + Drafts + the folder on screen, reconciled |
 | `POST /api/mail/sync` | every active IMAP mailbox with `sync_enabled = 1`, **every folder that holds mail** (Deleted Items excluded), reconciled |
@@ -719,7 +727,8 @@ behind all three** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
   # .env
   MAIL_SYNC_TOKEN=<a long random string>   # node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
-  # every five minutes, in Task Scheduler (or a .bat it runs):
+  # every fifteen minutes, in Task Scheduler (or a .bat it runs) — the listener in the next
+  # section is what makes mail arrive in seconds; this is the net under it:
   curl -sS -X POST -H "Authorization: Bearer <the same token>" http://127.0.0.1:3001/api/mail/sync
   ```
 
@@ -737,13 +746,189 @@ behind all three** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
   only ever be as current as the last time somebody looked. Deleted Items is still left alone — the
   folder is listed, not copied — so a scheduled run cannot import thousands of messages somebody deleted
   in Outlook. It inherits the same `APP_SYNC_LIMIT` ceiling of 200 messages per folder per run: a mailbox
-  five minutes behind catches up in the one run, a brand-new 2 000-message Inbox fills over about eleven,
-  and `npm run mail:sync -- --all-folders` is how to prime a fresh mirror without waiting for the timer.
+  a quarter of an hour behind catches up in the one run, a brand-new 2 000-message Inbox fills over about
+  eleven, and `npm run mail:sync -- --all-folders` is how to prime a fresh mirror without waiting for the
+  timer.
 
-The three-way split exists because nothing in this deployment listens for mail: there is no IMAP `IDLE`
-daemon and no cron inside Next.js, and `exchange_mailboxes.last_sync_*` is written by whoever ran last. An
-`IDLE` worker (`scripts/mail-listen.mjs`, with `disableAutoIdle: true` already set in `imap-client.ts`) is
-the next step if five-minute latency ever matters.
+#### The listener (`npm run mail:listen`)
+
+Everything above *pulls*: a page view or a timer asks the server what it has. `scripts/mail-listen.mjs` is
+the one thing that is *pushed*, and it is what turns "five minutes" into "three seconds". On the server it
+is the second NSSM service, `CuroMailListen` (step 7).
+
+- **One IMAP `IDLE` session per mailbox**, re-armed for ever: the client breaks and re-arms IDLE every four
+  minutes (`maxIdleTime`), because a server may close a session that has idled for about half an hour —
+  Exchange does — and that re-arm doubles as the heartbeat that notices a dead peer. `socketTimeout` is
+  raised to fifteen minutes for the same reason: the app's 120 s would fire during IDLE, and imapflow
+  answers a socket timeout with a recovery `NOOP` that *ends* IDLE, which nothing would restart.
+- **A change triggers a run.** `exists` and `expunge` on INBOX set a flag; three seconds of quiet later the
+  listener calls the same `syncMailbox()` as everything else, for INBOX **and Sent Items** (a message sent
+  from Outlook belongs in the customer's timeline too), **reconciled** — the trigger may well have been
+  *deletion* in Outlook, and reconciliation is what makes that row disappear here.
+- **The sweep is the safety net.** Every `--interval` (default 300 s) a run copies *every* folder that
+  holds mail, which is the only thing keeping Drafts, Junk and Archive current: IDLE only reports on the
+  selected folder. It also self-heals, because a session that died without a word is followed by a sweep
+  that reads the folders anyway.
+- **Two sessions per mailbox**: one that idles (long-lived) and the one `syncMailbox()` opens per run
+  (short-lived). Exchange allows 16 concurrent sessions per mailbox by default, so this is nowhere near a
+  limit, and it is also why a run that fails cannot disturb the watch.
+- **Failures back off instead of hammering.** A dropped session retries after 5 s, doubling to 5 minutes,
+  with jitter so mailboxes do not return together. A *refused sign-in* waits fifteen minutes — a rotated
+  password retried every few seconds is how an Exchange account gets locked out — and at most `--max-runs`
+  syncs run at once across all mailboxes, so a network blip cannot turn into ten simultaneous sign-ins.
+
+| Flag | Meaning |
+| --- | --- |
+| `--mailbox <email\|id>` | Watch one mailbox (repeatable). Default: every mailbox with `sync_enabled = 1` and `is_active = 1` |
+| `--interval <seconds>` | The full sweep; `0` turns it off. Default 300 |
+| `--debounce <seconds>` | How long to wait after an event before syncing. Default 3 |
+| `--max-runs <n>` / `--stagger <seconds>` | Syncs in flight at once (default 2) / how far apart the mailboxes sign in at start-up (default 2) |
+| `--once` | Sweep each mailbox once and exit — a smoke test that needs no service |
+| `--verbose` | The runner's own narration, plus every IDLE re-arm |
+
+**Two writers, one watermark.** The listener, the page and the scheduled task can sync the same folder at
+the same moment, and none of them can see the others (the single-flight map in `lib/mail-sync.ts` is one
+process). What that costs: a run that read nothing writes back the watermark it read at the start, so a
+slower run can move it backwards and the next run re-reads a handful of envelopes that
+`mail_messages_uid` already holds — a duplicate-read, never a duplicate row. What it cannot cost is a
+message: the watermark only advances to `uidNext - 1` from a run that read to the end, and reconciliation
+compares the server's UID list with the stored one, so two runs agree. That is why the scheduled task is
+kept, slowed to fifteen minutes (step 8), rather than deleted: it is the net for the case the listener
+cannot cover for itself — a listener that is not running. `GET_LOCK('curo:mail:<mailboxId>', 0)` is the
+one-line upgrade if the logs ever show the re-reads mattering.
+
+`logs\mail-listen.log` on the server is the history: one line per event (`📬 INBOX 2036 → 2037`), one per
+run (`✅ fetched 1, inserted 1 in 1.3s`), one per reconnect, and one per announcement — `🔔
+jay@recman.com: queued 1, sent 1` says a run brought in mail that somebody's browsers were told about
+(see the next section). A run that inserts nothing announces nothing, because most sweeps do.
+
+#### New mail, while the CRM is open
+
+The bell in the top bar is the unread count of the Inbox, and a toast in the corner of the screen
+announces each message that arrives while somebody has the CRM open. It is `lib/mail-alerts.ts` on the
+server, `GET /api/mail/alerts` for the answer, and `components/mail/mail-alerts.tsx` for the bell, the
+toasts and the panel behind them.
+
+- **The bell counts the Inbox**, over every mailbox the person may open — the same number the rail shows
+  on that folder, from the same table. Nothing to configure: no env var, no per-person setting.
+- **It polls, every forty-five seconds**, plus immediately on every navigation, on `focus` and when the
+  tab comes back into view. `/api/mail/alerts` answers `{ cursor, baseline, unreadTotal, messages }` and
+  is `no-store`. There is no `EventSource` and no websocket, because the process that actually knows
+  about new mail is `mail-listen.mjs` and this one cannot hear it: the freshest a browser can honestly
+  be is as fresh as the last poll. Forty-five seconds is under the minute a person counts as "now" and
+  far above the three seconds the listener takes to notice a message — as long as the listener is
+  running. A bell with no listener is a bell that is up to fifteen minutes late, from the task.
+- **A cursor, not a "read" flag.** `localStorage['curo.mail.alerts.cursor']` holds the instant of the last
+  answer, per browser. A cursor that is missing, in the future or more than half an hour old is sent as
+  no cursor at all, and the server answers `baseline: true` with no messages: coming back in the morning
+  must not replay the night's mail as twenty toasts, and the first poll after signing in must not
+  announce the whole inbox. Two tabs on one PC share that cursor, so a message is announced in whichever
+  tab asked first rather than in both — the count on both is right either way.
+- **What counts as new**: Inbox (`special_use = 'inbox'`), not a draft, not something this CRM moved to
+  Deleted Items, still unread, and not a copy of something the mailbox owner sent themselves. A message
+  that arrived *and was read in Outlook* between two polls is not announced — it is not waiting for
+  anybody.
+- **Nothing is announced twice.** The query reaches two minutes back past the cursor, so a sync that
+  stamps `internal_at` just before the poll that preceded it cannot lose a message, and the ids already
+  announced are remembered in `sessionStorage` so a reload does not repeat them.
+- **The toast** is `role="status"`, `aria-live="polite"`, three at a time for eight seconds each; hovering
+  pauses it and leaving restarts the clock. It names the mailbox and the sender, links straight to the
+  message, and the fourth and later collapse into *"and 3 more in Mail"*. Opening `/mail` re-renders the
+  page if the total moved, so the rail's counts and the dots on the rows match the toast without a manual
+  reload — but never over an open compose window or while somebody is typing in a field. Both the stack and
+  the bell's panel are `createPortal`ed into `<body>`: the bell lives inside `.crm-header`, and that rule's
+  `backdrop-filter` makes the header the *containing block* for `position: fixed` descendants, which pinned
+  a `fixed bottom-4 right-4` stack to the top of the sixty-pixel header. Any future `fixed` element inside
+  the shell needs the same treatment, or it will be trapped the same way.
+- **Desktop alerts are opt-in**, from the button in the bell's panel: `Enable desktop alerts` asks the
+  browser once. Asked for on load, a permission prompt is refused and the refusal is remembered for the
+  site, which is why there is no automatic prompt. What happens next is the next section — with a push
+  subscription the browser is told directly, and without one (no service worker, no keys configured, or
+  Android Chrome) a message that arrives while the tab is in the background still raises an operating-
+  system notification from the page itself, tagged with the message id so it cannot appear twice. A
+  visible tab gets the toast instead, never both.
+- **It is per browser profile, not per person.** A permission belongs to the profile on that PC: a shared
+  machine notifies whoever is signed in to that browser, and an Incognito window or a roaming profile that
+  resets on logoff has to be asked again. The bell and the toasts are the part that works everywhere,
+  because they need no permission at all.
+- **Android Chrome needs the push half**: it refuses `new Notification` from a page altogether, so
+  without a service worker and a subscription the bell and the toast work and nothing buzzes — which is
+  exactly what the next section adds.
+- **What this is not**: it does not deliver while the CRM is closed. That is what the next section is
+  for, and nothing above would change: this is the part that decides *whether* there is anything new.
+
+#### New mail, while the CRM is closed (Web Push)
+
+The bell covers a tab that is open. This half covers the one that is not — the browser shut, the phone
+in a pocket — which needs a **service worker** and the browser's own **push service**, because there is
+no socket from a server to a closed browser. It is `lib/mail-notify-core.ts` for the decisions,
+`public/sw.js` for the notification, and four small routes under `/api/mail/push/`.
+
+- **Two tables** (`016_mail_push.sql`, applied with `npm run db:migrate-mail-push`):
+  `mail_push_subscriptions` — one row per **browser profile**, keyed on a SHA-256 of its endpoint —
+  and `mail_notifications`, the outbox, one row per `(message, person)` with a unique key that makes
+  two runs discovering the same message collapse instead of duplicating.
+- **Who gets told**: the inverse of who may open the mailbox — `shared` is everybody, an owner or the
+  person whose own address the mailbox carries is that person, an unowned mailbox is administrators',
+  then narrowed to the people who actually have a browser subscribed. `lib/mail-notify-core.ts` and
+  `listMirrorMailboxes` have to stay inverses: whoever can open the mailbox is who hears about its mail.
+- **What gets told**: the Inbox only, unread, not a draft, not something the CRM deleted, not a copy of
+  something the owner sent themselves, received within `MAIL_NOTIFY_WINDOW_MINUTES` (default 15) and not
+  already in the outbox — the same rule the bell reads. At most ten messages per run, newest first: forty
+  notifications at nine in the morning is not news, it is a wall.
+- **Where it is triggered**: the listener, when a run inserts something (`🔔 jay@recman.com: queued 1,
+  sent 1` in `logs\mail-listen.log`), and `POST /api/mail/sync` after its walk, in `after()` so the
+  scheduler is not kept waiting on FCM. The flush drains the whole outbox, so the five-minute sweep is
+  also the retry for anything the listener could not deliver. **On RCM-APP01 that trigger is
+  `CuroMailTick`** — a Task Scheduler entry that runs `scripts\mail-listen-task.cmd` every five minutes
+  (one sweep, then `mail-notify --flush-only`); see the end of step 7. Nothing else on that server calls
+  `notifyNewMail`, so if the task is disabled, nothing is ever announced and `mail_notifications` stays
+  empty for ever — which is exactly how the feature looks broken while every subscription is healthy.
+- **A shared PC is the interesting case.** A subscription belongs to the browser profile, so the shell
+  claims it on every page load: signed in with notifications allowed, the row is re-pointed at whoever
+  is there now; signed in with them refused, the row is deleted. That is the whole mechanism by which the
+  previous user stops getting their mail on somebody else's screen.
+- **`/account/alerts`** lists the browsers this person has alerts on in, with the push service each one
+  talks to, when it was last seen, and a **Turn off** button. The browser that gets turned off finds out
+  on its next page load — the claim answers `known: false` and the page drops its own subscription — which
+  is what makes "switch off the PC I left at the office" work.
+- **The notification** is tagged with the message id, so two pushes about one message collapse; clicking
+  it focuses the CRM (opening it if it is not running) and goes to the message. When a window *is* visible,
+  the worker hands the alert to the page instead, which shows its own toast — nobody gets both.
+- **Dead subscriptions are retired, not retried for ever**: a `404` or `410` from the push service sets
+  `is_active = 0`, five consecutive other failures do the same, and a profile nobody has loaded for thirty
+  days is switched off by the flush. A failed send is retried up to three times, then `failed_at` says it
+  is finished with; the reason is in `mail_notifications.error`.
+- **`sw.js` handles `push` and `notificationclick` and nothing else.** No `fetch` handler: this
+  application is server-rendered, and a worker that answered navigations from a cache nobody remembers is
+  the one bug that would be impossible to explain. `next.config.ts` serves the file `no-cache` with an
+  explicit `application/javascript` content type, because a proxy that guesses `text/plain` makes the
+  browser refuse to register it — silently.
+
+**Setting it up** (once per deployment; the app must be served over **HTTPS** — `http://server:3001` will
+not do, because browsers only grant a service worker on a secure origin):
+
+```powershell
+npm run mail:gen-vapid        # MAIL_VAPID_PUBLIC_KEY / MAIL_VAPID_PRIVATE_KEY / MAIL_PUSH_SUBJECT
+#   paste the three lines into .env, then:
+npm run db:migrate-mail-push  # creates the two tables and reports whether the keys are configured
+```
+
+then restart `CuroCRM` (new `.env`) and `CuroMailListen` (new code). Then press **Enable desktop alerts**
+in the bell's panel on each browser that wants them.
+
+- **The key pair is per deployment, and replacing it invalidates every subscription** — every browser has
+  to turn alerts off and on again — so generate it once and keep it beside `EMAIL_SECRET_KEY`. Two
+  deployments pointing at the same database (the server and a laptop) must share the same pair.
+- **A subscription is bound to the origin.** Moving the app to another hostname, even https to https,
+  makes every browser subscribe again. Change `APP_URL` and the keys together, and expect to ask people
+  to re-enable.
+- **The server must be able to reach the push services** — `fcm.googleapis.com` (Chrome, Edge, Android),
+  `updates.push.services.mozilla.com` (Firefox) and Apple's push hosts — over 443. A proxy that blocks
+  them does not break the CRM; it fills `mail_notifications.error` with the reason, which is where to look
+  when the bell works and nothing buzzes. `MAIL_PUSH_ENABLED=0` turns sending off and keeps the keys.
+- **`npm run mail:notify`** is the smoke test: it prints what it queued and sent for the mailboxes the
+  listener watches, and `-- --flush-only` retries the outbox without touching the mirror.
 
 ### Screens
 
@@ -751,7 +936,7 @@ the next step if five-minute latency ever matters.
 | --- | --- |
 | `/login` | Email + password sign-in (Server Action; works without JavaScript) |
 | `/dashboard` | Tinted counters (customers, contacts, communications, the last 30 days), a donut of customers by status and a bar chart of the top industries — both plain SVG, no chart library — a compliance/pipeline watchlist, and the 10 most recent communications. See [Dashboard](#dashboard) |
-| `/mail` | The mailbox as the CRM mirrors it: a rail of folders with their unread counts, a searchable page of envelopes, and a reading pane whose body is downloaded the first time a message is opened. Delete and Restore on every row (and in the reading pane) are `MOVE`s to and from Deleted Items, with a 14-day hold. See [Mail](#mail) |
+| `/mail` | The mailbox as the CRM mirrors it: a rail of folders with their unread counts, a searchable page of envelopes, and a reading pane whose body is downloaded the first time a message is opened. Opening a message marks it read on the server, and Mark as unread in the reading pane puts it back. Delete and Restore on every row (and in the reading pane) are `MOVE`s to and from Deleted Items, with a 14-day hold. See [Mail](#mail) |
 | `/customers` | Flexible data table (TanStack Table v9): per-column filters, sortable headers, whole-row click-through, column picker, bulk archive and per-user saved views |
 | `/customers/new` | Create a customer (shared form; the account number is allocated automatically) |
 | `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents (upload, preview, download, mark for deletion) |
@@ -978,7 +1163,9 @@ does to the folder.
 | `npm run db:migrate-mail` | Idempotently prepare the mailbox mirror — `exchange_mailboxes.protocol` / `imap_*` / `smtp_*` / `sent_folder` / `owner_user_id` / `visibility` / `sync_*` and the `mail_folders`, `mail_messages`, `mail_attachments` tables (reads `scripts/sql/014_mail_sync.sql`). Existing mailboxes keep working: the new columns default to the EWS settings they already had |
 | `npm run db:migrate-mail-trash` | Idempotently add the trash hold — `mail_messages.deleted_at` / `deleted_from_folder_id` / `deleted_by`, their index, and `mail_folders.synced_uid`, the watermark that stops a restored message (which arrives at the *top* of its folder) from telling the next sync everything underneath is done (reads `scripts/sql/015_mail_trash.sql`). Backfills the watermark for folders that predate it. **Run it before deploying the code** |
 | `npm run mail:check -- --host <server> --user <login>` | Prove one mailbox over IMAP without touching the database: prints the server's capabilities and sign-in mechanisms, every folder with its uidValidity/uidNext, and the folder a sent copy would be filed to. Password comes from `MAIL_CHECK_PASSWORD` (or `.env`) so it stays out of the shell history. `--port`, `--starttls` and `--no-verify-tls` are available |
-| `npm run mail:sync` | Mirror a mailbox into `mail_folders` / `mail_messages` / `mail_attachments` — INBOX only unless `--all-folders` or `--folder <path>` (repeatable). Every mail folder is *listed* in the rail whether or not it is copied, and Calendar, Contacts, Tasks, Notes, Journal, Outbox and the Sync Issues tree are skipped entirely (`lib/exchange/folder-kind.ts`); Deleted Items is listed but not copied unless `--with-trash`. Reads from the stored watermark forwards, so it is re-runnable at any frequency; `--full` re-reads from UID 1, `--limit <n>` takes the oldest n, `--no-snippets` skips the 12 kB per message that produces the preview, and `--dry-run` connects and reads without writing. It also reconciles: a message deleted or moved in Outlook is forgotten here (IMAP has no "this left the folder" notification, only the current list of UIDs), and a trash pointer past its 14-day hold — or whose message has left Deleted Items — is dropped. `--no-reconcile` turns that off. Nothing is marked as read on the server (`BODY.PEEK`), and a folder that fails keeps its watermark so the next run retries it |
+| `npm run mail:sync` | Mirror a mailbox into `mail_folders` / `mail_messages` / `mail_attachments` — INBOX only unless `--all-folders` or `--folder <path>` (repeatable). Every mail folder is *listed* in the rail whether or not it is copied, and Calendar, Contacts, Tasks, Notes, Journal, Outbox and the Sync Issues tree are skipped entirely (`lib/exchange/folder-kind.ts`); Deleted Items is listed but not copied unless `--with-trash`. Reads from the stored watermark forwards, so it is re-runnable at any frequency; `--full` re-reads from UID 1, `--limit <n>` takes the oldest n, `--no-snippets` skips the 12 kB per message that produces the preview, and `--dry-run` connects and reads without writing. It also reconciles: a message deleted or moved in Outlook is forgotten here (IMAP has no "this left the folder" notification, only the current list of UIDs), and a trash pointer past its 14-day hold — or whose message has left Deleted Items — is dropped. `--no-reconcile` turns that off. The sync itself never changes a flag (`BODY.PEEK`), though it does record `is_seen` on every row it reads — opening a message is what sets `\Seen`, in `lib/mail-read.ts` — and a folder that fails keeps its watermark so the next run retries it |
+| `npm run mail:listen` | Keep the mirror current *while mail arrives*: one IMAP `IDLE` session per mailbox, a run on every `exists` / `expunge` (INBOX + Sent Items, reconciled, after `--debounce` seconds), and a full sweep of every folder every `--interval` (default 300 s). `--once` sweeps each mailbox once and exits; `--mailbox`, `--max-runs`, `--stagger` and `--verbose` are covered in [The listener](#the-listener-npm-run-maillisten) |
+
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
@@ -987,15 +1174,17 @@ does to the folder.
 
 ## Deploying to the Windows server
 
-The CRM runs on the Windows app server as an [NSSM](https://nssm.cc/) service wrapping `next start`,
-behind the reverse proxy that serves `crm.recman.com`, with **Task Scheduler** calling
-`/api/mail/sync` on a timer to keep the mail mirror fresh. Nothing here needs Vercel, and no part of
-the app depends on a request-scoped lifetime: the database pool, the single-flight sync map and the
-document folder all belong to the one long-running process.
+The CRM runs on the Windows app server as **two [NSSM](https://nssm.cc/) services**: `CuroCRM` wrapping
+`next start`, behind the reverse proxy that serves `crm.recman.com`, and `CuroMailListen` wrapping the IMAP
+`IDLE` listener that makes new mail appear in seconds. **Task Scheduler** posts `/api/mail/sync` every
+fifteen minutes underneath that, as the net the listener cannot be — a process that is not running. Nothing
+here needs Vercel, and no part of the app depends on a request-scoped lifetime: the database pool, the
+single-flight sync map and the document folder all belong to the one long-running process.
 
-The commands below assume `D:\apps\curo` and port `3001` — the transport bridge keeps `3000`. Change
-both if the proxy forwards somewhere else, and keep the port in step with
-`scripts/mail-sync-task.cmd`.
+The commands below assume the app lives in `C:\inetpub\wwwroot\new curo` — the path it is deployed to,
+which contains a space, so everything below quotes it — and that the app listens on port `3001` (the
+transport bridge keeps `3000`). Change both if the proxy forwards somewhere else, and keep the port in
+step with `scripts/mail-sync-task.cmd`.
 
 ### 1. What has to be on the server
 
@@ -1003,7 +1192,7 @@ A build is not just `.next`. Each of these is load-bearing:
 
 | Item | Why |
 | --- | --- |
-| `.next/` (built **here**, after `npm run build`) | The compiled app. Zip it *after* the build and leave out `.next\cache` and `.next\dev` — dev output is the bulk of the size and useless on a server |
+| `.next/` (built **here**, after `npm run build`) | The compiled app. Zip it *after* the build and leave out `.next\cache` and `.next\dev` — dev output is the bulk of the size and useless on a server. It is **not** a portable folder copy: the junctions in `.next\node_modules` point at the build machine, and step 2 exists to re-point them |
 | `package.json`, `package-lock.json` | Next reads `package.json` at runtime; the lock is what makes `npm ci` reproducible |
 | `node_modules/` | `next start` loads `react`, `mysql2`, `imapflow`, `nodemailer`… from here. Either copy the folder or run `npm ci --omit=dev` on a machine that can reach npm. If the server has no internet, copy it |
 | `next.config.ts` | Read by `next start`, not only by the build. It carries `allowedOrigins` (without it every form action behind the proxy fails with *Invalid Server Actions request*) and the 26 MB body limit (without it uploads and composer attachments over 1 MB fail) |
@@ -1011,20 +1200,81 @@ A build is not just `.next`. Each of these is load-bearing:
 | `public/` | Logos and static assets — not part of `.next` |
 | `private/customer-documents/` | Uploaded customer paperwork, on disk rather than in MySQL. Created on first upload, so it needs to exist (and be writable) where `DOCUMENT_STORAGE_ROOT` points — by default `<app>\private\customer-documents` |
 | `scripts/`, `lib/`, `app/`, `components/`, `proxy.ts` … | Source. Not needed by `next start`, but copy the tree so the server matches git and the commands below can run there |
-| `scripts/mail-sync-task.cmd`, `mail-sync.headers` | The scheduled sync (step 6) |
+| `scripts/mail-sync-task.cmd`, `mail-sync.headers` | The scheduled sync (step 8) |
+| `scripts/mail-listen.mjs` | The IDLE listener (step 7). It is a script, not a build artifact: no `.next` involvement |
+| `scripts/mail-listen-task.cmd` | The scheduled sweep that does the same job without a service (`CuroMailTick`, end of step 7). It is what announces new mail on RCM-APP01, so a deploy that forgets it leaves the bell and the mirror working and the desktop alerts silent |
 
 `scripts/` matters for more than tidiness: `npm run db:migrate-*`, `npm run mail:check` and
 `npm run mail:sync` run TypeScript from source through Node's type stripping, so they only work on
 the server when `scripts/` and `lib/` are both there.
 
-### 2. Node.js
+### 2. Repair the links in `.next`
+
+`next build` does not inline everything. A few packages are externalised — `nodemailer` because
+`next.config.ts` lists it, `pino` because Next's own default list contains it (`thread-stream` reaches
+for `worker.js` through `__dirname`, so it cannot be bundled) — and the server chunks address them by a
+build-local id:
+
+```js
+b.exports = a.x("pino-28069d5257187539", () => require("pino-28069d5257187539"))
+let b = await a.y("nodemailer-9c35dd349a8aaa9f")
+```
+
+Those ids only resolve because the build wrote a **junction** at
+`.next\node_modules\pino-28069d5257187539` pointing at an absolute path on the machine that ran
+`next build`. A junction does not survive being copied, and an absolute target breaks when the folder
+moves, so on the server the first request that loads the mail stack dies:
+
+```
+Error: Failed to load external module pino-28069d5257187539: Error: Cannot find module 'pino-28069d5257187539'
+```
+
+That is a `500` on `/api/mail/sync` (whence the schedule logs a status and nothing else), on `/mail`,
+on `/settings/mailboxes`, and when an attachment is downloaded. `/login` still answers `200`, because
+it never reaches that chunk — which is exactly what makes it read as a mail bug instead of a
+portability one.
+
+Run this **after copying the build, and after every rebuild**, before the service starts:
+
+```powershell
+cd 'C:\inetpub\wwwroot\new curo'
+npm run deploy:links
+```
+
+```
+  new  nodemailer-9c35dd349a8aaa9f  ->  node_modules\nodemailer
+  new  pino-28069d5257187539       ->  node_modules\pino
+
+2 external(s): 2 created, 0 re-pointed, 0 already fine, 0 failed.
+```
+
+`new` on the first run is correct — the copy arrived without the links. Re-running is safe: junctions
+are re-pointed in place, a real folder that already resolves is left alone, and nothing inside
+`node_modules` is ever touched (`rmdir` on a junction removes the link, not the target). The ids are
+read out of the build itself, so a `pino` upgrade that changes the hash needs no edit here.
+
+Verify, then start the service:
+
+```powershell
+Test-Path '.next\node_modules\pino-*\package.json'          # True
+Get-ChildItem '.next\node_modules' -Force | Select-Object Name, LinkType, Target
+```
+
+`LinkType` should read `Junction` and `Target` should sit under `C:\inetpub\wwwroot\new curo\node_modules`.
+A blank `LinkType`, or a `Target` still saying `D:\...`, is the bug this step fixes.
+
+The durable fix, for when the copy becomes a pipeline rather than a hand-copy, is `output: 'standalone'`
+in `next.config.ts`: it traces the dependencies into the build and drops the hash ids, at the price of a
+`server.js` entry point and a manual `public`/`.next/static` copy. Not enabled yet.
+
+### 3. Node.js
 
 Install **Node.js 24 LTS**; the minimum is 22.18. Two things depend on it: `next.config.ts` is loaded
 by the server at startup, and `scripts/*.mjs` import the `lib/**/*.ts` modules directly. On Node 20
 that shows up as a config-load failure at `next start` and a `SyntaxError: Unexpected token 'export'`
 from the mail scripts — never as a build error, so it only bites once you deploy.
 
-### 3. `.env`
+### 4. `.env`
 
 Copy `.env.example` to `.env` in the app folder and fill it in. In order of how badly a wrong value
 hurts:
@@ -1037,6 +1287,9 @@ hurts:
 | `JWT_SECRET` | Copy it from the old deployment, or every session is dropped at cut-over |
 | `MAIL_SYNC_TOKEN` | A long random string; the schedule presents it as a bearer token. Empty means `/api/mail/sync` answers **503** and no schedule can run. `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
 | `MAIL_VIEW_SYNC_SECONDS` | Leave unset (60). `0` syncs on every page view, which is one IMAP session per render |
+| `MAIL_VAPID_PUBLIC_KEY` / `MAIL_VAPID_PRIVATE_KEY` / `MAIL_PUSH_SUBJECT` | Desktop alerts. `npm run mail:gen-vapid` prints all three; the subject is a `mailto:` address Apple insists on. **A fresh pair per deployment** — replacing it later makes every browser re-subscribe — and the app must be served over HTTPS, or no browser will register the service worker. Unset means the bell and the toasts still work and desktop alerts stay off |
+| `MAIL_PUSH_ENABLED` | Leave unset (on). `0` keeps the keys and stops sending, which is the switch to reach for when a push service is unreachable and `mail_notifications.error` is full of it |
+| `MAIL_NOTIFY_WINDOW_MINUTES` | Leave unset (15). How far back a run may look for mail it has not announced; ten messages per run at most, newest first |
 | `DOCUMENT_STORAGE_ROOT` | Leave unset while documents live in `<app>\private\customer-documents`. Set an absolute path to keep them on another volume or share; the service account then needs write access there |
 | `TRANSPORT_API_URL` / `TRANSPORT_BRIDGE_SECRET` | `http://localhost:3000` when the transport bridge is on the same box, otherwise its real URL. The secret must match what that app expects |
 | `SMTP_*`, `BREVO_*`, `MAIL_CHECK_PASSWORD` | Only the ones the features in use need; see `.env.example` |
@@ -1045,9 +1298,9 @@ Do **not** set `NODE_ENV`: `next start` sets it to `production`, which is what m
 cookie `Secure`. Opening the app over plain `http://server:3001` then looks like a sign-in that does
 not stick — browse `https://crm.recman.com`.
 
-### 4. Database
+### 5. Database
 
-Run the migrations in `scripts/sql/` order — `001` … `015` — against the deployed database. All of
+Run the migrations in `scripts/sql/` order — `001` … `016` — against the deployed database. All of
 them are idempotent. `db:migrate-visibility` and `db:migrate-mail-trash` **must** run before the new
 code, because sign-in selects the column the first one adds:
 
@@ -1056,26 +1309,36 @@ foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:m
                'db:migrate-quote-builder','db:migrate-quote-deletion','db:migrate-reports',
                'db:migrate-transport-bridge','db:migrate-visibility','db:migrate-campaigns',
                'db:migrate-exchange','db:migrate-webhook-id','db:migrate-documents',
-               'db:migrate-mail','db:migrate-mail-trash') {
+               'db:migrate-mail','db:migrate-mail-trash','db:migrate-mail-push') {
   Write-Host "== $s"; npm run $s
 }
 npm run db:seed-lookups
 ```
 
-The mail mirror is not created by a migration: `exchange_mailboxes` rows carry the sealed IMAP
-password and the `sync_enabled = 1` / `is_active = 1` pair the schedule filters on. A mailbox that
-exists only on the old database has to be added on `/settings/mailboxes` here.
+`db:migrate-mail-push` is only needed for desktop alerts (`016_mail_push.sql`): without it the bell and
+the in-app toasts work, and the push routes answer 500 the first time somebody presses **Enable desktop
+alerts**. Its own summary says whether a VAPID key pair is configured, which is the other half of that
+feature.
 
-### 5. The service (NSSM)
+The mail mirror is not created by a migration: `exchange_mailboxes` rows carry the sealed IMAP
+password and the `sync_enabled = 1` / `is_active = 1` pair the listener and the schedule both filter on. A
+mailbox that exists only on the old database has to be added on `/settings/mailboxes` here.
+
+### 6. The service (NSSM)
 
 ```powershell
-$app  = 'D:\apps\curo'
+$app  = 'C:\inetpub\wwwroot\new curo'
 $node = 'C:\Program Files\nodejs\node.exe'
 $nssm = 'C:\tools\nssm\nssm.exe'
 
 New-Item -ItemType Directory -Force "$app\logs" | Out-Null
 
-& $nssm install CuroCRM $node "$app\node_modules\next\dist\bin\next start -p 3001"
+# The folder name has a space in it, so the next bin is quoted inside the
+# parameter string: NSSM splits AppParameters on spaces and honours "...".
+$next = '"' + $app + '\node_modules\next\dist\bin\next"'
+
+& $nssm install CuroCRM $node
+& $nssm set CuroCRM AppParameters       "$next start -p 3001"
 & $nssm set CuroCRM AppDirectory        $app
 & $nssm set CuroCRM DisplayName         'Curo CRM'
 & $nssm set CuroCRM Start               SERVICE_AUTO_START
@@ -1092,12 +1355,15 @@ New-Item -ItemType Directory -Force "$app\logs" | Out-Null
 & $nssm status CuroCRM        # SERVICE_RUNNING
 ```
 
-Three details that are not obvious, and all three cost an evening if missed:
+Four details that are not obvious, and all four cost an evening if missed:
 
 - **Point NSSM at `node.exe` and the `next` bin, never at `npm.cmd`.** With `npm.cmd` the tracked
   process is npm and the server is an untracked grandchild: stop leaves the port held by an orphan,
   the service then looks "running but broken", and `AppExit … Restart` never fires because npm's exit
   code is not the server's.
+- **The path contains a space, so `AppParameters` quotes the `next` bin.** Unquoted, NSSM hands node
+  `C:\inetpub\wwwroot\new` and the service dies on `Cannot find module '…\new'` — nothing to do with
+  this app. `nssm get CuroCRM AppParameters` should echo `"C:\inetpub\wwwroot\new curo\node_modules\next\dist\bin\next" start -p 3001`.
 - **`AppDirectory` is load-bearing here.** `.env` is resolved from it, and
   `lib/document-storage.ts` writes `private/customer-documents` relative to `process.cwd()` — the
   wrong directory means "missing NEW_DB_*" or documents landing in `C:\Windows\System32`.
@@ -1110,16 +1376,96 @@ restricted or `DOCUMENT_STORAGE_ROOT` is a UNC path.
 
 After editing `.env`: `nssm restart CuroCRM`. A rebuild is only needed when code changes.
 
-### 6. The mail sync task
+### 7. The mail listener (NSSM)
 
-`scripts/mail-sync-task.cmd` is the schedule. It posts to the token-guarded route, appends the JSON
+`CuroCRM` serves the app; `CuroMailListen` is what makes new mail appear in seconds rather than at the next
+poll. Same pattern as step 6 — node plus one script, never `npm.cmd` — and it needs the same `.env` for
+the same reason: it decrypts the stored IMAP password itself, with `EMAIL_SECRET_KEY`.
+
+```powershell
+$app    = 'C:\inetpub\wwwroot\new curo'
+$node   = 'C:\Program Files\nodejs\node.exe'
+$nssm   = 'C:\tools\nssm\nssm.exe'
+$listen = '"' + $app + '\scripts\mail-listen.mjs"'
+
+& $nssm install CuroMailListen $node
+& $nssm set CuroMailListen AppParameters       "$listen --interval 300"
+& $nssm set CuroMailListen AppDirectory        $app
+& $nssm set CuroMailListen DisplayName         'Curo Mail Listen (IMAP IDLE)'
+& $nssm set CuroMailListen Start               SERVICE_AUTO_START
+& $nssm set CuroMailListen AppStdout           "$app\logs\mail-listen.log"
+& $nssm set CuroMailListen AppStderr           "$app\logs\mail-listen-error.log"
+& $nssm set CuroMailListen AppRotateFiles      1
+& $nssm set CuroMailListen AppRotateOnline     1
+& $nssm set CuroMailListen AppRotateBytes      10485760
+& $nssm set CuroMailListen AppExit Default     Restart
+& $nssm set CuroMailListen AppRestartDelay     10000
+& $nssm set CuroMailListen AppStopMethodConsole 3000
+
+& $nssm start CuroMailListen
+& $nssm status CuroMailListen       # SERVICE_RUNNING
+```
+
+Prove it by hand before trusting the service — `--once` needs no service, no token, and no console open:
+
+```powershell
+cd $app
+node scripts\mail-listen.mjs --once        # one sweep per mailbox, then exit 0
+Get-Content .\logs\mail-listen.log -Tail 20
+```
+
+What is worth knowing about this one:
+
+- **`AppStopMethodConsole` is the graceful stop.** NSSM sends Ctrl+C, the script traps `SIGINT`/`SIGTERM`,
+  logs each session out and exits `0`, so stopping the service does not leave Exchange holding two
+  half-open sessions per mailbox for the timeout.
+- **A restart is free but not silent.** The client re-auths, re-selects INBOX and does one sweep, so a
+  restart costs one run per mailbox and no mail is missed. `AppRestartDelay` is 10 s rather than 5 s because
+  a restart at boot usually happens before MySQL answers: the failed start then retries instead of
+  crash-looping. `nssm set CuroMailListen DependOnService <the MySQL service name>` makes that explicit.
+- **It reads typescript from source**, like the other scripts (Node's type stripping): `scripts\` and
+  `lib\` must be on the server, and the Node major version must match the build machine's.
+- **No build step belongs to it.** Unlike `CuroCRM` it loads `lib\exchange\*.ts` itself, so a rebuild does
+  not change it — but editing `scripts/mail-listen.mjs` or `lib/exchange/` does need
+  `nssm restart CuroMailListen` (and `CuroCRM` too, when the file is shared).
+- **Log rotation is per service**, so `logs\mail-listen.log` stays small even though the app's log is
+  rotated separately. Nothing here writes to stdout except those one-line events.
+
+**If a long-lived service is not wanted**, `scripts\mail-listen-task.cmd` is the same job as a scheduled
+sweep: one `mail-listen.mjs --once` (every folder that holds mail, then exit) followed by
+`mail-notify.mjs --flush-only`, both appended to `logs\mail-listen.log`. Mail is announced within one
+interval rather than within seconds, and nothing can wedge — no socket held open overnight, no service to
+install, no `IDLE` session to reconnect after Exchange restarts. It rotates its own log at one megabyte and
+passes the sweep's exit code through, so *Last Run Result* goes red when a mailbox could not be read.
+
+```powershell
+schtasks /Create /F /TN 'CuroMailTick' /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST `
+  /TR 'C:\inetpub\wwwroot\new curo\scripts\mail-listen-task.cmd'
+
+schtasks /Run /TN 'CuroMailTick'                     # prove it once, by hand
+Get-Content "$app\logs\mail-listen.log" -Tail 20     # "swept fetched N, inserted N", then "flushed: ..."
+```
+
+This is the arrangement on **RCM-APP01**, under the task name `CuroMailTick`. Do not install it *and*
+`CuroMailListen`: one sweep at a time per mailbox is the point, and two triggers would race each other for
+the same folders.
+
+### 8. The mail sync task (the safety net)
+
+The listener in step 7 is what makes mail arrive in seconds. This task is what keeps the mirror converging
+when the listener is not running — a stopped service, a password that was just changed in Outlook, a fresh
+deployment nobody has watched yet — and it is a second, independent way to fill a brand-new mirror
+(`npm run mail:sync -- --all-folders` on the server is the third). It is worth keeping, and it is worth
+keeping slow.
+
+`scripts/mail-sync-task.cmd` is the task. It posts to the token-guarded route, appends the JSON
 answer to `logs\mail-sync.log`, and passes curl's exit code through, so Task Scheduler's *Last Run
 Result* goes red when the token is wrong instead of the mirror going quietly stale. The token itself
 lives in `mail-sync.headers` beside the app — one line, copied from `mail-sync.headers.example`,
 saved as **UTF-8 without a BOM** (a BOM turns the header name into a token nobody can type):
 
 ```powershell
-$app = 'D:\apps\curo'
+$app = 'C:\inetpub\wwwroot\new curo'
 'Authorization: Bearer <the MAIL_SYNC_TOKEN value>' |
   Set-Content -LiteralPath "$app\mail-sync.headers" -Encoding Ascii -NoNewline
 
@@ -1130,8 +1476,9 @@ icacls "$app\mail-sync.headers" /inheritance:r /grant:r 'SYSTEM:(R)' 'Administra
 Then the task. Create it, then fix the three settings `schtasks` cannot express:
 
 ```powershell
-schtasks /Create /F /TN 'Curo Mail Sync' /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST `
-  /TR '"D:\apps\curo\scripts\mail-sync-task.cmd"'
+# every fifteen minutes, not five: step 7 covers the seconds, this covers its failures
+schtasks /Create /F /TN 'Curo Mail Sync' /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST `
+  /TR '"C:\inetpub\wwwroot\new curo\scripts\mail-sync-task.cmd"'
 
 schtasks /Run /TN 'Curo Mail Sync'      # prove it once, by hand
 Get-Content "$app\logs\mail-sync.log" -Tail 20
@@ -1154,10 +1501,13 @@ Two notes on the alternatives:
   is down, needs no token, and syncs every mailbox whether or not `sync_enabled` is set. It is a
   second process with its own view of the single-flight map, so it can interleave with a page-view
   sync.
-- **Both at once is wrong**: the two would advance the same watermark from different processes, and
-  that is the one race the map cannot see.
+- **Both at once is safe, and that is deliberate.** Two processes can advance the same watermark without
+  losing a message — see *Two writers, one watermark* above: the worst case is re-reading an envelope the
+  unique key already holds, never a gap. Fifteen minutes instead of five is what keeps that rare, since
+  the listener's own sweep already copies every folder every five; a quarter of an hour is also short
+  enough that a stopped listener is noticed on screen before anybody complains about it.
 
-### 7. Network, and the first five minutes
+### 9. Network, and the first five minutes
 
 Outbound from the app server: `mail.recman.com:143` (IMAP STARTTLS), `mail.recman.com:587` (SMTP),
 MySQL, and the transport bridge. Prove the mail path on the server itself before blaming the app —
@@ -1171,15 +1521,31 @@ npm run mail:check -- --host mail.recman.com --user 'rcm\<login>' --starttls
 Then, in this order:
 
 1. `nssm status CuroCRM` → `SERVICE_RUNNING`; `curl.exe -I http://127.0.0.1:3001/login` → `200`.
-2. Sign in at `https://crm.recman.com` — proves the proxy and `allowedOrigins`.
-3. `/settings/mailboxes` lists the mailbox and its password reads back (the `EMAIL_SECRET_KEY` test).
-4. `/mail` renders the rail and says *Synced just now* (sync-on-view ran on the server).
-5. Open Archive, press **Sync now** (the Server Action path).
-6. Run `scripts\mail-sync-task.cmd` by hand: `logs\mail-sync.log` shows `folders`, `fetched` and
+2. `curl.exe -s -o NUL -w "%{http_code}" -X POST http://127.0.0.1:3001/api/mail/sync` → `401` (or
+   `503` while `MAIL_SYNC_TOKEN` is empty), **never `500`**. That route imports `imapflow`, so it is the
+   one probe that touches the externals without a session; a `500` with
+   `Failed to load external module pino-…` in `logs\service-error.log` means step 2 was skipped.
+3. `nssm status CuroMailListen` → `SERVICE_RUNNING`, and `logs\mail-listen.log` says
+   `🔌 <mailbox>: watching INBOX (N message(s))` followed by one sweep. A `❌` line there names the
+   cause in the same words the settings screen uses.
+4. Sign in at `https://crm.recman.com` — proves the proxy and `allowedOrigins`.
+5. `/settings/mailboxes` lists the mailbox and its password reads back (the `EMAIL_SECRET_KEY` test).
+6. `/mail` renders the rail and says *Synced just now* (sync-on-view ran on the server).
+7. Open Archive, press **Sync now** (the Server Action path).
+8. Send a message to the mailbox from somewhere else and keep `/mail` open: the row appears within a few
+   seconds, and `logs\mail-listen.log` shows `📬 INBOX n → n+1` then `✅ … inserted 1`. Delete it in
+   Outlook and it shows `🗑️  … lost a message … reconciling` and leaves the list. That pair is the whole
+   point of the listener; if the mail only appears after a reload, IDLE is not reaching the server
+   (a proxy that cuts long-lived connections shows exactly this).
+9. Run `scripts\mail-sync-task.cmd` by hand: `logs\mail-sync.log` shows `folders`, `fetched` and
    `inserted`; a second run shows `fetched: 0`.
-7. Open a message, download an attachment, delete a message and restore it.
-8. Send a test mail and confirm it appears in Sent.
-9. Reboot the server: the service returns by itself and the next scheduled tick still succeeds.
+10. Open a message, download an attachment, delete a message and restore it.
+11. Send a test mail and confirm it appears in Sent.
+12. Reboot the server: both services return by themselves and the next scheduled tick still succeeds.
+
+A `Cannot find module '<package>-<hex>'` anywhere in that list — `pino-…` on `/mail`, `nodemailer-…`
+when sending — is the copied build having lost its junctions: run step 2 on the server again, then
+`nssm restart CuroCRM`.
 
 ## Getting Started
 

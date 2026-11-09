@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 
 import { verifySession } from '@/lib/auth/dal';
 
@@ -30,6 +31,13 @@ export default async function AccountPasswordPage() {
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Change password</h2>
         <ChangePasswordForm />
       </div>
+
+      <Link
+        href="/account/alerts"
+        className="text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-300"
+      >
+        Mail alerts — the browsers that get notifications
+      </Link>
     </div>
   );
 }

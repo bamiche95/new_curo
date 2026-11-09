@@ -13,6 +13,28 @@ const nextConfig: NextConfig = {
   // server-side only: `lib/mail-send.ts` imports it under `server-only`.
   serverExternalPackages: ["nodemailer"],
 
+  /**
+   * The service worker (`public/sw.js`) is the one file in `public/` whose headers matter.
+   *
+   * A browser re-fetches it on every update check, and a cached copy would keep the previous push
+   * handler alive for as long as the cache decided — so it is served `no-cache, must-revalidate`
+   * (revalidate every time, do not blind-cache). The content type is spelled out because a reverse
+   * proxy that guesses `text/plain` from the extension, or strips it, makes the browser refuse to
+   * register the worker at all — a failure with no error anywhere except a console the person using
+   * the CRM will never open.
+   */
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, must-revalidate" },
+        ],
+      },
+    ];
+  },
+
   experimental: {
     serverActions: {
       // Uploaded documents are sent through a Server Action, so the default 1 MB body

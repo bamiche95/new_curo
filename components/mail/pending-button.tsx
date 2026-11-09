@@ -1,10 +1,11 @@
 'use client';
 
-import { Loader2, RotateCcw, Trash2 } from 'lucide-react';
+import { Loader2, Mail, RotateCcw, Trash2 } from 'lucide-react';
 import { useFormStatus } from 'react-dom';
 
 /**
- * The submit button behind Delete and Restore — the only client-side code on the mail screen.
+ * The submit button behind Delete, Restore and Mark as unread — the only client-side code on the
+ * mail screen.
  *
  * It is a client component for one reason: `useFormStatus` is the only way to know that the form
  * it sits in is already in flight, and a button that stays enabled is how a second `MOVE` gets
@@ -20,26 +21,40 @@ export function MailActionButton({
   subject,
   placement = 'row',
 }: {
-  action: 'delete' | 'restore';
+  action: 'delete' | 'restore' | 'unread';
   /** Only used for the accessible name: "Delete “Invoice 4471”" beats "Delete". */
   subject: string | null;
   placement?: 'row' | 'inline';
 }) {
   const { pending } = useFormStatus();
 
-  const deleting = action === 'delete';
-  const verb = deleting ? 'Delete' : 'Restore';
-  const Icon = deleting ? Trash2 : RotateCcw;
-  const title = subject?.trim() ? `${verb} “${subject.trim()}”` : verb;
+  const verb = action === 'delete' ? 'Delete' : action === 'restore' ? 'Restore' : 'Mark unread';
+  const Icon = action === 'delete' ? Trash2 : action === 'restore' ? RotateCcw : Mail;
+  const name = subject?.trim();
+  // The flag button reads as a verb phrase rather than a verb and an object — "Mark unread
+  // “Invoice 4471”" is not English, and a screen reader is the one that has to say it aloud.
+  const title =
+    action === 'unread'
+      ? name
+        ? `Mark “${name}” unread`
+        : 'Mark unread'
+      : name
+        ? `${verb} “${name}”`
+        : verb;
 
   const shape =
     placement === 'row'
       ? 'rounded-md p-1.5'
       : 'gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium';
 
-  const colours = deleting
-    ? 'text-zinc-500 hover:bg-red-50 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-red-950/60 dark:hover:text-red-300'
-    : 'text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700 dark:text-zinc-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300';
+  // Red for the one that takes the message away, green for the one that brings it back, and
+  // plain zinc for the flag: neither of those two colours means "still here, just unread".
+  const colours =
+    action === 'delete'
+      ? 'text-zinc-500 hover:bg-red-50 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-red-950/60 dark:hover:text-red-300'
+      : action === 'restore'
+        ? 'text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700 dark:text-zinc-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300'
+        : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100';
 
   return (
     <button

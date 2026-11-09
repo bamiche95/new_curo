@@ -30,10 +30,11 @@
  * run that stopped at the first broken credential would leave every mailbox after it stale, and
  * the failure is already recorded on that mailbox's row for the settings screen to show.
  */
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 
 import { secretsMatch } from '@/lib/crypto/secret-box';
 import { mailSyncToken } from '@/lib/env';
+import { notifyMailboxes } from '@/lib/mail-notify';
 import { listSyncableMailboxes, syncMailboxById } from '@/lib/mail-sync';
 
 export const runtime = 'nodejs';
@@ -88,6 +89,21 @@ export async function POST(request: Request) {
   }
 
   const failed = results.filter((row) => row.status === 'error').length;
+
+  // Push notifications for whatever this walk brought in. Deferred with `after`, so the scheduler
+  // gets its answer without waiting on FCM, Mozilla or Apple — a push service that is slow or
+  // blocked must not turn a successful sync into a timeout. It is also the reason nothing about
+  // notification is in the answer: this route reports the mirror, and the listener is the fast path
+  // for mail that wants announcing in seconds rather than in fifteen minutes.
+  after(async () => {
+    try {
+      await notifyMailboxes(mailboxes.map((mailbox) => mailbox.id));
+    } catch (error) {
+      // A failed announcement is not a failed sync. `mail_notifications` keeps the reason; the next
+      // run drains the outbox.
+      console.error('mail push after sync failed:', error);
+    }
+  });
 
   // 200 even when a mailbox failed: a scheduler that retries on any non-2xx would hammer a broken
   // credential every minute, and the reason is already on the mailbox row either way.

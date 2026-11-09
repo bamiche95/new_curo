@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+import { MailAlerts } from '@/components/mail/mail-alerts';
 import { logoutAction } from '@/lib/auth/actions';
 
 /** One destination in the shell's navigation. */
@@ -187,6 +188,7 @@ export function AppShell({
           </nav>
 
           <div className="ml-auto flex shrink-0 items-center justify-end gap-3">
+            <MailAlerts />
             <div className="hidden text-right text-xs leading-tight sm:block">
               <p className="font-medium text-zinc-900 dark:text-zinc-100">{user.name}</p>
               <p className="text-zinc-500 dark:text-zinc-400">{user.email}</p>

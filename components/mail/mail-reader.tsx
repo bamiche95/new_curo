@@ -6,9 +6,10 @@ import { MailActionButton } from '@/components/mail/pending-button';
 import type { MirrorAttachment, MirrorMessage } from '@/lib/data/mail-mirror';
 import type { MessageBodyResult } from '@/lib/exchange/mail-body';
 import { formatBytes, formatDateTime } from '@/lib/format';
-import { deleteMailAction, restoreMailAction } from '@/lib/mail-actions';
+import { deleteMailAction, markUnreadMailAction, restoreMailAction } from '@/lib/mail-actions';
 import { inlineAttachmentUrl } from '@/lib/mail-inline';
 import { mailHref } from '@/lib/mail-links';
+import type { ReadFlagResult } from '@/lib/mail-read';
 import { holdEndsAtLabel } from '@/lib/mail-retention';
 
 /**
@@ -112,15 +113,18 @@ function ReplyLink({
  *
  * A message body is HTML written by somebody else, so it is rendered inside `sandbox=""` — no
  * scripts, no forms, no navigation out of the frame, no access to this origin — which is the
- * same frame the campaign preview uses. Nothing is marked as read on the server: the body is
- * fetched with `BODY.PEEK`, so opening a message here leaves the mailbox as Outlook left it.
+ * same frame the campaign preview uses.
  *
- * The one thing this pane changes is Delete, and it changes it the same way the row button
- * does: a `MOVE` to Deleted Items, with a fourteen-day way back. Restore appears in its place
- * for a message already held there, so the header always offers the one action that applies.
+ * Opening a message marks it read, and that has already happened by the time this pane renders:
+ * the page sets `\Seen` on the server (`lib/mail-read`) before it reads the row this pane is
+ * given, so the flag and the unread count are facts about the mailbox rather than about this
+ * component. `read` is what the page has to say about it — the refusal, if the server gave one,
+ * or nothing at all when there was nothing to do.
  *
- * Under Delete are Reply, Reply to all and Forward. They change nothing; each one opens the
- * compose window in this pane with the message quoted in it.
+ * The actions this pane offers change the message where it is: Delete is the same `MOVE` to
+ * Deleted Items the row button sends, Restore appears in its place for a message already held
+ * there, and Mark as unread clears the flag that opening it set. Under them are Reply, Reply to
+ * all and Forward, which change nothing and only open the compose window with the message quoted.
  */
 export function MailReader({
   message,
@@ -130,9 +134,12 @@ export function MailReader({
   folderPath,
   page,
   search,
+  read,
 }: {
   message: MirrorMessage;
   body: MessageBodyResult;
+  /** What the page's own mark-as-read did, or null when it did not try: already read, or answering a press. */
+  read: ReadFlagResult | null;
   attachments: MirrorAttachment[];
   mailboxId: string;
   /** The folder the screen is showing, which is where the action returns to. */
@@ -167,8 +174,25 @@ export function MailReader({
             </form>
 
             {/*
-              Under Delete, because they are the three things a person does to a message they
-              have just read: answer it, answer everybody, or pass it on. Links and not forms:
+              Only for a message the mailbox holds as read. An unread one has nothing to undo,
+              and a button that would be a no-op is a button that teaches people not to trust it.
+              Its own form, because the two actions post different server commands: this one is a
+              `STORE` of the flag, not a `MOVE`.
+            */}
+            {message.isSeen ? (
+              <form action={markUnreadMailAction} className="shrink-0">
+                <input type="hidden" name="messageId" value={message.id} />
+                <input type="hidden" name="mailbox" value={mailboxId} />
+                <input type="hidden" name="folder" value={folderPath} />
+                <input type="hidden" name="page" value={page} />
+                <input type="hidden" name="q" value={search} />
+                <MailActionButton action="unread" subject={message.subject} placement="inline" />
+              </form>
+            ) : null}
+
+            {/*
+              Under the two buttons, because they are the three things a person does to a message
+              they have just read: answer it, answer everybody, or pass it on. Links and not forms:
               each one only opens a compose window seeded from this message, and nothing is
               changed on the server until Send is pressed there.
             */}
@@ -279,11 +303,27 @@ export function MailReader({
           </p>
         ) : null}
 
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          {body.ok && body.cached
-            ? 'Body read from the mirror; it was downloaded the first time this message was opened.'
-            : 'Body downloaded just now with BODY.PEEK, so the message stays unread on the server.'}
-        </p>
+        <div className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+          <p>
+            {body.ok && body.cached
+              ? 'Body read from the mirror; it was downloaded the first time this message was opened.'
+              : 'Body downloaded just now with BODY.PEEK, which fetches a message without touching a flag of its own.'}
+          </p>
+
+          {/*
+            What the page's mark-as-read did. A failure is said here rather than in a notice,
+            because it is about this message and this pane: "it is still unread" is only useful
+            next to the message it is still unread about.
+          */}
+          {read && !read.ok ? (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              <span className="font-medium">This message could not be marked read.</span> It is
+              still unread in the mailbox. {read.error}
+            </p>
+          ) : read?.ok && read.changed ? (
+            <p>Marked read in the mailbox just now: the flag is set on the server, not only here.</p>
+          ) : null}
+        </div>
       </div>
     </article>
   );

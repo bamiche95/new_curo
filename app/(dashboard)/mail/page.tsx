@@ -18,6 +18,7 @@ import { formatDateTime, formatNumber } from '@/lib/format';
 import { folderNeedsSync, syncFolderForView, syncMailboxById } from '@/lib/mail-sync';
 import { isComposeMode } from '@/lib/mail-compose';
 import { mailHref } from '@/lib/mail-links';
+import { markMessageRead } from '@/lib/mail-read';
 import { HOLD_SENTENCE, TRASH_HOLD_DAYS } from '@/lib/mail-retention';
 
 export const metadata: Metadata = {
@@ -41,6 +42,10 @@ function single(params: RawParams, key: string): string {
 const NOTICES: Record<string, { tone: 'done' | 'trouble'; text: string }> = {
   deleted: { tone: 'done', text: `Moved to Deleted Items. ${HOLD_SENTENCE}` },
   restored: { tone: 'done', text: 'Restored to the folder it was deleted from.' },
+  unread: {
+    tone: 'done',
+    text: 'Marked unread. It shows with a dot in the list, and counts on its folder again, until it is next opened.',
+  },
   gone: { tone: 'trouble', text: 'That message is no longer in the mirror, so there is nothing to act on. The next sync will re-read the folder.' },
   expired: {
     tone: 'trouble',
@@ -63,6 +68,10 @@ const NOTICES: Record<string, { tone: 'done' | 'trouble'; text: string }> = {
     text: 'The message was moved back, but the CRM could not record where to. The next sync will pick it up from its folder.',
   },
   failed: { tone: 'trouble', text: 'The mail server did not move the message, so nothing was changed.' },
+  'flag-failed': {
+    tone: 'trouble',
+    text: 'The mail server did not change the read flag, so the message is exactly as it was and nothing here was changed.',
+  },
   forbidden: { tone: 'trouble', text: 'That message is in a mailbox you cannot open.' },
   sent: { tone: 'done', text: 'Message sent. The copy in Sent Items is the one the server filed.' },
   'sent-unfiled': {
@@ -86,10 +95,12 @@ const NOTICES: Record<string, { tone: 'done' | 'trouble'; text: string }> = {
  * message somebody opened. Everything is in the URL, so each pane is a link and the browser's
  * back button does what it looks like it does.
  *
- * The mirror is filled by `npm run mail:sync`; the only things this page asks a mail server for
- * are the body of a message nobody has opened before, and — through `lib/mail-actions` — the two
- * moves that Delete and Restore are made of. Nothing is ever destroyed from here: a deleted
- * message is filed into Deleted Items and stays restorable for fourteen days.
+ * The mirror is filled by `npm run mail:sync`; if it is stale the folder on screen is read again
+ * before the list is queried. Apart from the mirror, the only things this page asks a mail server
+ * for are the body of a message nobody has opened before, the `\Seen` flag that opening it sets
+ * (`lib/mail-read`), and — through `lib/mail-actions` — the moves and flags behind Delete, Restore
+ * and Mark as unread. Nothing is ever destroyed from here: a deleted message is filed into Deleted
+ * Items and stays restorable for fourteen days.
  */
 export default async function MailPage({ searchParams }: { searchParams: Promise<RawParams> }) {
   const user = await verifySession();
@@ -172,27 +183,64 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
     ? ((await listMirrorMailboxes(user)).find((row) => row.id === mailbox.id) ?? mailbox)
     : mailbox;
 
-  const messages = folder ? await listMailMessages(folder.id, { page, search }) : null;
-
   const requestedMessage = single(params, 'message');
   const found = requestedMessage ? await getMailMessage(requestedMessage) : undefined;
   // Another mailbox's message is not this screen's to show: the id is in the URL, and a URL is
   // something a person can type.
   const message = found && found.mailboxId === mailbox.id ? found : null;
 
-  const [body, attachments] = message
-    ? await Promise.all([ensureMessageBody(message.id), listMailAttachments(message.id)])
-    : [null, []];
-
   // What the last action did, in the words this page owns. `notice` is a code and `why` is only
-  // ever the server's own refusal of a move, so neither can put arbitrary copy on the screen.
-  const notice = NOTICES[single(params, 'notice')] ?? null;
+  // ever the server's own refusal of a move or a flag, so neither can put arbitrary copy on the
+  // screen.
+  const noticeCode = single(params, 'notice');
+  const notice = NOTICES[noticeCode] ?? null;
   const why = notice?.tone === 'trouble' ? single(params, 'why').slice(0, 400) : '';
 
   // The compose window, when one is open. `?compose=reply&message=<id>` means "answer that one";
   // a mode with no message (or one that has gone) is a blank window, never an error.
   const requestedCompose = single(params, 'compose');
   const compose = isComposeMode(requestedCompose) ? requestedCompose : null;
+
+  /**
+   * Opening a message marks it read — the one write this page makes on its own.
+   *
+   * In a real mail client the click *is* the read, and the flag follows it. Here the click is a
+   * link to `?message=<id>`, so this render is the click: one `STORE` of `\Seen` on the server,
+   * then the row and the folder's unread count, and the list below is read afterwards so the dot
+   * and the badge are already right in the same response.
+   *
+   * Three cases are deliberately not this:
+   *
+   * - **Composing** (`?compose=reply…`) quotes the message without opening it. Reading it is what
+   *   Send is for; marking it read the moment somebody starts an answer would take the flag away
+   *   from the one person who has not finished reading it.
+   * - **A message that is already read** costs nothing: `markMessageRead` answers without opening
+   *   a connection, which is what keeps a refresh or a second tab free.
+   * - **The render that answers Mark as unread.** That redirect keeps the message open and says
+   *   `notice=unread`, and marking it read again here would undo the press one render later. See
+   *   `markUnreadMailAction`.
+   */
+  const keepUnread = noticeCode === 'unread';
+  const read =
+    message && !compose && !keepUnread && !message.isSeen ? await markMessageRead(message) : null;
+
+  if (read?.changed) {
+    // The dot on the row and the badge on the folder are both counted from the mirror, so both are
+    // read after the write rather than before it.
+    folders = await listMailFolders(mailbox.id);
+    folder = folders.find((row) => row.path === requestedFolder) ?? folders[0] ?? null;
+  }
+
+  const messages = folder ? await listMailMessages(folder.id, { page, search }) : null;
+
+  const [body, attachments] = message
+    ? await Promise.all([ensureMessageBody(message.id), listMailAttachments(message.id)])
+    : [null, []];
+
+  // The row the reader shows is the one that was just marked read, so it is read again rather than
+  // described from before the write: `isSeen` is what decides whether the pane offers Mark as
+  // unread.
+  const open = read?.changed && message ? ((await getMailMessage(message.id)) ?? message) : message;
 
   return (
     <div className="flex flex-col gap-4 lg:h-full lg:min-h-0">
@@ -274,7 +322,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
             folder={folder}
             page={messages}
             search={search}
-            activeMessageId={message?.id ?? null}
+            activeMessageId={open?.id ?? null}
             notMirrored={
               // A listed-only folder is never "not mirrored": its messages are deliberately
               // somebody else's, and the list has its own copy for that case.
@@ -320,22 +368,25 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
           />
         ) : message && body ? (
           <MailReader
-            message={message}
+            message={open ?? message}
             body={body}
             attachments={attachments}
             mailboxId={mailbox.id}
             folderPath={folder?.path ?? message.folderPath}
             page={messages?.page ?? 1}
             search={search}
+            read={read}
           />
         ) : (
           <section className="crm-panel hidden flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300 px-6 py-10 text-center text-sm text-zinc-500 lg:flex lg:flex-1 dark:border-zinc-700 dark:text-zinc-400">
             <p className="font-medium text-zinc-700 dark:text-zinc-300">No message is open.</p>
             <p className="mt-1 max-w-sm">
               Pick one from the list. Its folder and envelope are already here; the body is
-              downloaded the first time it is opened, and kept for every open after that. The
-              button on a row — a bin, or an arrow for a message already in Deleted Items — files
-              the message with one `MOVE`.
+              downloaded the first time it is opened, and kept for every open after that. Opening
+              it also marks it read in the mailbox — the dot on the row and the count on the folder
+              both follow the server — and the message can be put back to unread from the reading
+              pane. The button on a row — a bin, or an arrow for a message already in Deleted Items
+              — files the message with one `MOVE`.
             </p>
           </section>
         )}

@@ -76,6 +76,32 @@ body {
 }
 
 /*
+ * A mail toast arrives rather than appears: a short lift and fade, so a card that turns up in
+ * the corner of a page somebody is reading does not read as a rendering mistake. The distance
+ * is deliberately small — this is a notification, not an animation.
+ */
+.crm-toast {
+  animation: crm-toast-in 180ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+
+@keyframes crm-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-toast {
+    animation: none;
+  }
+}
+
+/*
  * The dashboard's four counters are tinted rather than plain cards, so the row reads
  * at a glance. Each tone only names its own tint; the card rule below does the rest,
  * and the dark palette swaps each tint for its deep equivalent.
