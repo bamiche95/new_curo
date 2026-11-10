@@ -29,7 +29,7 @@ const SOCKET_TIMEOUT_MS = 180_000;
 export type SmtpConnectionSettings = {
   host: string;
   port: number;
-  /** true for implicit TLS (465). false lets the server offer STARTTLS, which 587 does. */
+  /** true for implicit TLS (465). false lets the server offer STARTTLS, which 2525 does. */
   secure: boolean;
   /** The same account IMAP signs in with: `rcm\jane` or `jane@recman.com`. */
   username: string;
@@ -192,8 +192,9 @@ export function describeSmtpFailure(
     return {
       error:
         `${endpoint} does not offer STARTTLS, and a password will not be sent over an ` +
-        'unencrypted connection. Use port 465 with TLS from the first byte if the server ' +
-        'requires that instead of upgrading.',
+        'unencrypted connection. This Exchange upgrades on port 2525; from the CRM server 587 ' +
+        'is answered by a mail server that refuses the upgrade, and 465 is the port that would ' +
+        'speak TLS from the first byte.',
     };
   }
 
@@ -202,8 +203,8 @@ export function describeSmtpFailure(
       error:
         `Cannot reach ${endpoint}: ${NETWORK_EXPLANATIONS[code]}. ` +
         (context.secure === false
-          ? '587 is the port that starts plain and upgrades with STARTTLS; 465 is the one that speaks TLS from the first byte.'
-          : '465 is the port that speaks TLS from the first byte; 587 is the one that starts plain and upgrades.'),
+          ? 'This Exchange starts plain and upgrades with STARTTLS on 2525; 465 is the port that speaks TLS from the first byte.'
+          : '465 is the port that speaks TLS from the first byte; 2525 is the one that starts plain and upgrades.'),
     };
   }
 

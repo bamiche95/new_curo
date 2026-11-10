@@ -37,6 +37,26 @@ export function inlineAttachmentUrl(attachmentId: string): string {
   return `/api/mail/attachments/${encodeURIComponent(attachmentId)}?inline=1&expires=${expires}&token=${token}`;
 }
 
+/**
+ * The attachment id inside a URL `inlineAttachmentUrl` minted, or null for anything else.
+ *
+ * The inverse is needed at send time: the compose window shows a quoted picture through this
+ * route, and the copy that goes out has to carry the bytes as a part rather than the link. The
+ * token is deliberately not checked here — it proves read access for a browser, while the action
+ * that calls this also checks the part belongs to the message being answered, which is the fact
+ * that matters when bytes are about to leave the building.
+ */
+export function inlineAttachmentIdOf(url: string): string | null {
+  const match = /\/api\/mail\/attachments\/([^/?#]+)/i.exec(url);
+  if (!match) return null;
+
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
 /** Whether a URL presented to the attachment route may skip the cookie check. */
 export function inlineTokenIsValid(input: {
   attachmentId: string;

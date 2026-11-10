@@ -2,6 +2,7 @@ import { ComposeForm } from '@/components/mail/compose-form';
 import type { MirrorAttachment, MirrorMessage } from '@/lib/data/mail-mirror';
 import type { MessageBodyResult } from '@/lib/exchange/mail-body';
 import { composeDefaults, composeSourceOf, type ComposeMode } from '@/lib/mail-compose';
+import { inlineAttachmentUrl } from '@/lib/mail-inline';
 
 /**
  * A compose window, filled in.
@@ -41,7 +42,18 @@ export function MailComposer({
     ? composeSourceOf(message, body?.ok ? body.body : null)
     : null;
 
-  const defaults = composeDefaults({ mode, source, ownAddress: mailbox.email });
+  // A quote is the original body, and its pictures are `cid:` references that mean something only
+  // inside the message they arrived in. Each part the message carries is offered as a signed URL
+  // instead, so the editor draws the picture while it is being answered. The send action maps each
+  // URL back to its part (`lib/mail-actions`), so what leaves is a real part, not a link.
+  const inline = attachments.flatMap((attachment) => {
+    const contentId = attachment.contentId?.trim();
+    return attachment.isInline && contentId
+      ? [{ contentId, url: inlineAttachmentUrl(attachment.id) }]
+      : [];
+  });
+
+  const defaults = composeDefaults({ mode, source, ownAddress: mailbox.email, inline });
 
   // Only a forward carries the original files: a reply already includes them in the quote, and
   // attaching them again would send the same PDF to everybody twice.

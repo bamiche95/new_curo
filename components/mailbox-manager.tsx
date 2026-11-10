@@ -10,7 +10,14 @@ import {
   saveMailboxAction,
   type MailboxFormState,
 } from '@/lib/exchange-actions';
-import { DEFAULT_IMAP_PORT, DEFAULT_SMTP_PORT } from '@/lib/exchange/mail-ports';
+import {
+  DEFAULT_IMAP_PORT,
+  DEFAULT_IMAP_SECURE,
+  DEFAULT_MAIL_HOST,
+  DEFAULT_SMTP_PORT,
+  DEFAULT_SMTP_SECURE,
+  DEFAULT_VERIFY_TLS,
+} from '@/lib/exchange/mail-ports';
 import { formatDateTime } from '@/lib/format';
 
 const initialState: MailboxFormState = {};
@@ -44,18 +51,26 @@ type Draft = {
   isActive: boolean;
 };
 
+/**
+ * What a new mailbox opens with.
+ *
+ * Host, ports and both TLS switches come from `mail-ports.ts` rather than being typed here,
+ * because the only combination that works from the CRM server is 143 and 2525 with the
+ * switches off - and 143 with the switch on cannot even be saved. The certificate is left
+ * unverified for the same reason: 2525 carries a self-signed one.
+ */
 const blankDraft: Draft = {
   mailboxId: '',
   name: '',
   email: '',
   username: '',
-  imapHost: '',
+  imapHost: DEFAULT_MAIL_HOST,
   imapPort: String(DEFAULT_IMAP_PORT),
-  imapSecure: true,
-  smtpHost: '',
+  imapSecure: DEFAULT_IMAP_SECURE,
+  smtpHost: DEFAULT_MAIL_HOST,
   smtpPort: String(DEFAULT_SMTP_PORT),
-  smtpSecure: false,
-  verifyTls: true,
+  smtpSecure: DEFAULT_SMTP_SECURE,
+  verifyTls: DEFAULT_VERIFY_TLS,
   isActive: true,
 };
 
@@ -309,8 +324,9 @@ function MailboxForm({ mailbox, onCancel }: { mailbox: MailboxRow | null; onCanc
             TLS from the first byte
           </label>
           <p className={hintClasses}>
-            993 is TLS from the first byte. Untick it only for a server that starts plain and
-            upgrades itself (STARTTLS, usually 143).
+            143 starts plain and upgrades itself with STARTTLS, which is what this Exchange
+            answers — leave this unticked. Tick it only for a port that speaks TLS from the
+            first byte (993).
           </p>
         </fieldset>
 
@@ -363,8 +379,9 @@ function MailboxForm({ mailbox, onCancel }: { mailbox: MailboxRow | null; onCanc
             TLS from the first byte
           </label>
           <p className={hintClasses}>
-            Exchange answers 587 by offering STARTTLS, so leave this unticked and keep the port
-            at 587.
+            2525 starts plain and upgrades with STARTTLS, so leave this unticked and keep the
+            port at 2525. 587 is answered by a mail server that refuses the upgrade, so sending
+            there fails even though the settings look right.
           </p>
         </fieldset>
 
@@ -388,6 +405,11 @@ function MailboxForm({ mailbox, onCancel }: { mailbox: MailboxRow | null; onCanc
             Active
           </label>
         </div>
+        <p className={hintClasses}>
+          The certificate is left unverified because port 2525 presents a self-signed one. Ticking
+          it makes every send fail with a certificate error, so only tick it once IT has given this
+          server a trusted route.
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <button type="submit" disabled={pending} className={primaryButton}>

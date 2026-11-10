@@ -246,11 +246,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
     <div className="flex flex-col gap-4 lg:h-full lg:min-h-0">
       <div className="shrink-0">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Mail</h1>
-        <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-          The mailbox as the CRM mirrors it: the folders, the envelopes in them, and the body of any
-          message you open. Deleting files a message into Deleted Items in Outlook and keeps it
-          restorable here for {TRASH_HOLD_DAYS} days; nothing is ever destroyed from this screen.
-        </p>
+     
         <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
           {health.lastSyncAt
             ? `Last mirrored ${formatDateTime(health.lastSyncAt)}`

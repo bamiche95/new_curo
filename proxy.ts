@@ -37,6 +37,13 @@ const PUBLIC_API_PREFIXES = [
   // caller is Windows Task Scheduler and it has no cookie. Without this line the proxy would
   // answer its own 401 before the route's token check ever runs.
   '/api/mail/sync',
+  // Attachments authenticate themselves, for the same reason: the pictures inside a message body
+  // are drawn in a `sandbox=""` frame, whose requests are cross-site and carry no cookie, so
+  // `lib/mail-inline` signs each of those URLs instead. The route checks that signature — or, for
+  // a file somebody clicked, the session plus a mailbox they may open — and answers 401/403 on
+  // its own. Without this line the proxy answered 401 before the token was ever looked at, and
+  // every inline picture in a message body was a broken image.
+  '/api/mail/attachments',
   STALE_SESSION_CLEAR_PATH,
 ];
 

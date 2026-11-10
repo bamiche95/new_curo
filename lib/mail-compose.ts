@@ -9,7 +9,14 @@
  * The quoting is deliberately plain. A reply is the sender's header line, a `<blockquote>` and
  * the original body — the shape every mail client produces, with the styles inline, because a
  * `class` name dies the moment the message leaves this application.
+ *
+ * The one thing the quote does not keep is a `cid:` reference: a picture inside an original body
+ * is written as `<img src="cid:…">`, which means something only in the message that carried it.
+ * The compose window is handed the URLs to show instead (`pointInlineImagesAtUrls`), and the send
+ * action turns them back into parts (`lib/mail-actions`), so nothing in the editor points at a
+ * scheme the browser cannot draw.
  */
+import { cidResolver, rewriteCidReferences } from '@/lib/mail-cid';
 import { escapeHtml, htmlToText } from '@/lib/email/render';
 import { formatDateTime } from '@/lib/format';
 
@@ -96,12 +103,40 @@ function paragraphsFromText(text: string | null): string {
 }
 
 /** The original message as HTML: whatever it had, or its text rebuilt into paragraphs. */
-function quotedBody(source: ComposeSource): string {
-  return source.html?.trim() || paragraphsFromText(source.text);
+function quotedBody(source: ComposeSource, inline: QuotedInlineImage[] = []): string {
+  const body = source.html?.trim() || paragraphsFromText(source.text);
+  return inline.length > 0 ? pointInlineImagesAtUrls(body, inline) : body;
+}
+
+/**
+ * One of the message's own inline pictures, and the URL that shows it.
+ *
+ * The pair rather than the URL alone, because the URL is minted per render and signed
+ * (`lib/mail-inline`), while the Content-ID is what the original body refers to.
+ */
+export type QuotedInlineImage = { contentId: string; url: string };
+
+/**
+ * The original body with every `cid:` reference pointed at a URL that serves those bytes.
+ *
+ * Without this the editor receives `<img src="cid:ii_abc123">`, which the browser refuses to load
+ * (`net::ERR_UNKNOWN_URL_SCHEME`) and which a recipient cannot resolve either. The URL keeps the
+ * picture visible while it is being answered; the send action maps the same URL back to the part
+ * and rewrites the `src` to `cid:` again for the message that actually leaves.
+ *
+ * A reference no entry claims is left exactly as it was — see `rewriteCidReferences`.
+ */
+export function pointInlineImagesAtUrls(html: string, inline: QuotedInlineImage[]): string {
+  if (inline.length === 0) return html;
+
+  return rewriteCidReferences(
+    html,
+    cidResolver(inline.map(({ contentId, url }) => ({ contentId, value: url })))
+  );
 }
 
 /** The attribution line and the quoted original, which is all a reply is. */
-function replyHtml(source: ComposeSource): string {
+function replyHtml(source: ComposeSource, inline: QuotedInlineImage[] = []): string {
   const who = addressLine(source.fromName, source.fromEmail);
   const when = formatDateTime(source.sentAt);
   const attribution = [when, who].filter(Boolean).join(', ');
@@ -109,12 +144,12 @@ function replyHtml(source: ComposeSource): string {
   return (
     '<p></p>' +
     `<p style="${ATTRIBUTION_STYLE}">${escapeHtml(attribution)} wrote:</p>` +
-    `<blockquote style="${QUOTE_STYLE}">${quotedBody(source)}</blockquote>`
+    `<blockquote style="${QUOTE_STYLE}">${quotedBody(source, inline)}</blockquote>`
   );
 }
 
 /** A forward keeps the header block, because that is what the new recipient replies to. */
-function forwardHtml(source: ComposeSource): string {
+function forwardHtml(source: ComposeSource, inline: QuotedInlineImage[] = []): string {
   const rows: [string, string][] = [
     ['From', addressLine(source.fromName, source.fromEmail)],
     ['Sent', formatDateTime(source.sentAt)],
@@ -132,7 +167,7 @@ function forwardHtml(source: ComposeSource): string {
     '<p></p>' +
     '<p style="margin:16px 0 4px"><strong>---------- Forwarded message ----------</strong></p>' +
     `<p style="margin:0 0 8px;color:#71717a">${header}</p>` +
-    `<blockquote style="${QUOTE_STYLE}">${quotedBody(source)}</blockquote>`
+    `<blockquote style="${QUOTE_STYLE}">${quotedBody(source, inline)}</blockquote>`
   );
 }
 
@@ -232,14 +267,19 @@ export function composeSourceOf(
  *   `Re: Re: Re:` is what a home-made client does.
  * * A forward is addressed to nobody: it goes to whoever it is being forwarded to, and the
  *   subject gets `Fw:`.
+ * * A quote keeps the original's pictures: `inline` is what turns each `cid:` reference in the
+ *   quoted body into a URL this application serves, so the editor shows the picture instead of a
+ *   broken image. A new message has no source and therefore nothing to rewrite.
  */
 export function composeDefaults(input: {
   mode: ComposeMode;
   source: ComposeSource | null;
   /** The mailbox's own address: the sender, never a recipient. */
   ownAddress: string;
+  /** The source message's inline pictures, ready to be pointed at. */
+  inline?: QuotedInlineImage[];
 }): ComposeDefaults {
-  const { mode, source, ownAddress } = input;
+  const { mode, source, ownAddress, inline = [] } = input;
   const blank: ComposeDefaults = { to: '', cc: '', bcc: '', subject: '', html: '', showCcBcc: false };
 
   if (mode === 'new' || !source) return blank;
@@ -248,7 +288,7 @@ export function composeDefaults(input: {
     return {
       ...blank,
       subject: forwardSubject(source.subject),
-      html: forwardHtml(source),
+      html: forwardHtml(source, inline),
     };
   }
 
@@ -269,7 +309,7 @@ export function composeDefaults(input: {
     cc: cc.join(', '),
     bcc: '',
     subject: replySubject(source.subject),
-    html: replyHtml(source),
+    html: replyHtml(source, inline),
     showCcBcc: cc.length > 0,
   };
 }

@@ -370,8 +370,8 @@ export function describeImapFailure(
       kind: 'tls',
       error:
         `${endpoint} did not answer with TLS - the connection was made in the clear. ` +
-        'IMAP with implicit TLS is port 993. For SMTP this server wants 587 with STARTTLS; ' +
-        'port 465 answers in plaintext, so it cannot be used as an implicit-TLS port.',
+        'IMAP with implicit TLS is port 993. For SMTP, this Exchange starts plain and upgrades ' +
+        'on 2525; 465 and 587 answer in plaintext here, so neither can be an implicit-TLS port.',
     };
   }
 
@@ -453,7 +453,7 @@ export function describeImapFailure(
       `${detail || 'no detail was given'}. ` +
       (portIsImap
         ? `${context.port} is the port IMAP uses, so whatever answered is not speaking IMAP - a web proxy or a TLS terminator in front of the server does this.`
-        : 'A wrong port does this - 25, 465 and 587 are SMTP ports, and IMAP is 993.'),
+        : 'A wrong port does this - 25, 465, 587 and 2525 are SMTP ports, and IMAP is 993.'),
   };
 }
 

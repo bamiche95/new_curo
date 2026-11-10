@@ -669,9 +669,12 @@ Sending is three steps in two protocols, and the order is the design (`lib/mail-
    a composer option: it would be written into the message, and that message is the copy filed in Sent
    Items, so every blind recipient would be readable there. Blind copies travel in the SMTP envelope only.
 2. **Deliver** over SMTP (`lib/exchange/smtp-client.ts`), on the settings already stored on the mailbox row
-   — no schema change: the same password, `smtp_host`/`smtp_port`/`smtp_secure`, STARTTLS on 587 with
-   `requireTLS` so a password is never offered to an unencrypted socket. A failure here is a failure: the
-   window keeps the draft and says why.
+   — no schema change: the same password, `smtp_host`/`smtp_port`/`smtp_secure`, STARTTLS with
+   `requireTLS` so a password is never offered to an unencrypted socket. The port is **2525**, not the
+   usual 587: from this server's address the mail VIP hands 587 to `CUROCRM.recman.local`, which refuses
+   STARTTLS, while 2525 upgrades and carries a self-signed certificate — hence `verify_tls = 0` on the row.
+   Those defaults live in `lib/exchange/mail-ports.ts`, which the add-mailbox form reads, so a new mailbox
+   opens on the working combination. A failure here is a failure: the window keeps the draft and says why.
 3. **File the copy** over IMAP, because Exchange files nothing for a submitted message. The buffer is
    `APPEND`ed to `\Sent` with `\Seen`, fetched back by UID, and stored through `toMirroredMessage()` — the
    same mapper the sync uses — so the row, its attachment part ids and its `body_*` columns describe the

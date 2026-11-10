@@ -37,7 +37,7 @@ export type MailboxRow = {
   imapSecure: boolean;
   smtpHost: string | null;
   smtpPort: number;
-  /** false is STARTTLS on 587, which is what Exchange answers on that port. */
+  /** false is STARTTLS, which this Exchange answers on 2525; 587 refuses the upgrade. */
   smtpSecure: boolean;
   /** Where a sent copy is filed. Learned by the check, so the sync never has to guess. */
   sentFolder: string | null;
@@ -208,7 +208,10 @@ const SMTP_PORTS = new Set([25, 465, 587]);
  *
  * 465 with TLS from the first byte is accepted, because that is correct everywhere else; only
  * 465 in plaintext is refused, since this server answers 465 in plaintext rather than with
- * implicit TLS (see scripts/sql/014_mail_sync.sql) and the answer here is 587 with STARTTLS.
+ * implicit TLS. From the CRM server's own address 587 cannot be used either: that port is
+ * answered there by CUROCRM.recman.local, which refuses STARTTLS. So the combination that
+ * works for this deployment is `DEFAULT_SMTP_PORT` (2525) with the switch off - see
+ * `lib/exchange/mail-ports.ts`, which the form reads its defaults from.
  */
 function readEndpointContract(input: {
   imapPort: number;
@@ -221,7 +224,7 @@ function readEndpointContract(input: {
   if (IMAP_PORTS.has(input.smtpPort)) {
     return (
       `Port ${input.smtpPort} carries IMAP, not SMTP, so outgoing mail cannot be sent through ` +
-      'it. Use 587, which starts plain and upgrades with STARTTLS.'
+      `it. Use ${DEFAULT_SMTP_PORT}, which starts plain and upgrades with STARTTLS.`
     );
   }
 
@@ -252,7 +255,7 @@ function readEndpointContract(input: {
   if (input.smtpPort === 465 && !input.smtpSecure) {
     return (
       'Port 465 answers in plaintext on this server rather than with implicit TLS, so it cannot ' +
-      'be used. Use 587, which starts plain and upgrades with STARTTLS.'
+      `be used. Use ${DEFAULT_SMTP_PORT}, which starts plain and upgrades with STARTTLS.`
     );
   }
 

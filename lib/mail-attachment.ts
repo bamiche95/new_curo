@@ -3,9 +3,9 @@
  *
  * The mirror keeps a part's name, type and IMAP path, never its content — twenty-three thousand
  * messages would otherwise be a gigabyte of files nobody opened. So a part is downloaded when
- * somebody asks for it: the reading pane's Download link, or a forward that carries the original
- * files along. Both go through this one function, so both get the same mailbox, the same folder
- * and the same limit.
+ * somebody asks for it: the reading pane's Download link, a forward that carries the original
+ * files along, or a reply that carries the pictures its quote shows. All three come through the
+ * two functions below, so all three get the same mailbox, the same folder and the same limit.
  *
  * Nothing here decides who may ask. The route checks the session (or a signed URL) and the
  * action checks the mailbox; this module only turns a part id into bytes.
@@ -33,48 +33,79 @@ export type PartRequest = {
 
 export type PartResult = { ok: true; bytes: Buffer } | { ok: false; error: string };
 
-export async function downloadAttachmentPart(request: PartRequest): Promise<PartResult> {
-  const credentials = await mailboxCredentials(request.mailboxId);
-  if (!credentials.ok) return { ok: false, error: credentials.error };
-  if (credentials.protocol !== 'imap') {
-    return {
-      ok: false,
-      error: 'This mailbox is still set up over EWS, which cannot be read here.',
-    };
+/**
+ * Several parts from one mailbox, over one connection.
+ *
+ * A reply that quotes a message with a dozen inline pictures would otherwise open a dozen
+ * sessions — and the server counts them. The parts are read in the order they were asked for, and
+ * the answer is aligned with the request: entry `n` is the result for `requests[n]`, whatever
+ * happened to its neighbours.
+ */
+export async function downloadAttachmentParts(requests: PartRequest[]): Promise<PartResult[]> {
+  if (requests.length === 0) return [];
+
+  const mailboxId = requests[0].mailboxId;
+  if (requests.some((request) => request.mailboxId !== mailboxId)) {
+    const error = 'Those parts are in different mailboxes, and one connection reads only one.';
+    return requests.map(() => ({ ok: false, error }));
   }
+
+  const credentials = await mailboxCredentials(mailboxId);
+  if (!credentials.ok) return requests.map(() => ({ ok: false, error: credentials.error }));
+  if (credentials.protocol !== 'imap') {
+    const error = 'This mailbox is still set up over EWS, which cannot be read here.';
+    return requests.map(() => ({ ok: false, error }));
+  }
+
+  const failure = (error: string): PartResult[] => requests.map(() => ({ ok: false, error }));
+  const describe = (error: unknown) =>
+    describeImapFailure(error, {
+      host: credentials.settings.host,
+      port: credentials.settings.port,
+      secure: credentials.settings.secure,
+    }).error;
 
   try {
-    const bytes = await withImapClient(credentials.settings, async (client) => {
-      const lock = await client.getMailboxLock(request.folderPath);
-      try {
-        const part = await client.download(String(request.uid), request.partId, {
-          uid: true,
-          maxBytes: MAX_PART_BYTES,
-        });
+    return await withImapClient(credentials.settings, async (client) => {
+      const results: PartResult[] = [];
 
-        const chunks: Buffer[] = [];
-        if (part.content) {
-          for await (const chunk of part.content) chunks.push(Buffer.from(chunk as Uint8Array));
+      for (const request of requests) {
+        // One failed part must not cost the others: the loop reports what it can and goes on.
+        const lock = await client.getMailboxLock(request.folderPath);
+        try {
+          const part = await client.download(String(request.uid), request.partId, {
+            uid: true,
+            maxBytes: MAX_PART_BYTES,
+          });
+
+          const chunks: Buffer[] = [];
+          if (part.content) {
+            for await (const chunk of part.content) chunks.push(Buffer.from(chunk as Uint8Array));
+          }
+
+          const bytes = Buffer.concat(chunks);
+          results.push(
+            bytes.byteLength === 0
+              ? { ok: false, error: 'The server sent no bytes for that part.' }
+              : { ok: true, bytes }
+          );
+        } catch (error) {
+          results.push({ ok: false, error: describe(error) });
+        } finally {
+          lock.release();
         }
-        return Buffer.concat(chunks);
-      } finally {
-        lock.release();
       }
+
+      return results;
     });
-
-    if (bytes.byteLength === 0) {
-      return { ok: false, error: 'The server sent no bytes for that part.' };
-    }
-
-    return { ok: true, bytes };
   } catch (error) {
-    return {
-      ok: false,
-      error: describeImapFailure(error, {
-        host: credentials.settings.host,
-        port: credentials.settings.port,
-        secure: credentials.settings.secure,
-      }).error,
-    };
+    return failure(describe(error));
   }
 }
+
+/** One part: what the reading pane's Download link and the attachment route ask for. */
+export async function downloadAttachmentPart(request: PartRequest): Promise<PartResult> {
+  const [result] = await downloadAttachmentParts([request]);
+  return result ?? { ok: false, error: 'The server sent no bytes for that part.' };
+}
+

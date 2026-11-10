@@ -51,14 +51,18 @@ import {
   forgetMailMessage,
   getMailMessage,
   holdMailMessage,
+  listMailAttachments,
   listMirrorMailboxes,
   mailAttachmentTarget,
   restoreMailMessage,
+  type AttachmentTarget,
   type MirrorMessage,
 } from '@/lib/data/mail-mirror';
 import { describeImapFailure, withImapClient } from '@/lib/exchange/imap-client';
 import { bareAddress, composeSourceOf, entriesOf, textAlternative, threadingFor } from '@/lib/mail-compose';
-import { downloadAttachmentPart } from '@/lib/mail-attachment';
+import { downloadAttachmentParts } from '@/lib/mail-attachment';
+import { cidResolver } from '@/lib/mail-cid';
+import { inlineAttachmentIdOf } from '@/lib/mail-inline';
 import { extractInlineImages } from '@/lib/mail-inline-images';
 import { mailHref } from '@/lib/mail-links';
 import { markMessageUnread } from '@/lib/mail-read';
@@ -512,21 +516,34 @@ async function readOriginalAttachments(
 
   const files: OutgoingAttachment[] = [];
 
+  // The ownership check is a database read; the bytes are not. Every id is vetted first so the one
+  // connection that follows carries only parts this message may have.
+  const accepted: AttachmentTarget[] = [];
+
   for (const id of ids.slice(0, ATTACHMENTS_MAX)) {
     const target = await mailAttachmentTarget(id);
     if (!target || target.messageId !== source.id || target.mailboxId !== mailboxId) continue;
+    accepted.push(target);
+  }
 
-    const part = await downloadAttachmentPart({
+  const parts = await downloadAttachmentParts(
+    accepted.map((target) => ({
       mailboxId,
       folderPath: target.folderPath,
       uid: target.uid,
       partId: target.partId,
-    });
+    }))
+  );
 
-    if (!part.ok) {
+  for (const [index, target] of accepted.entries()) {
+    const part = parts[index];
+
+    if (!part?.ok) {
       return {
         ok: false,
-        error: `"${target.filename ?? 'One of the original files'}" could not be read from the server: ${part.error}`,
+        error: `"${target.filename ?? 'One of the original files'}" could not be read from the server: ${
+          part?.error ?? 'the server sent nothing for it'
+        }`,
       };
     }
 
@@ -538,6 +555,133 @@ async function readOriginalAttachments(
   }
 
   return { ok: true, files };
+}
+
+/** One `<img …>` tag, and the `src` inside one, in whichever of the three quoting styles it uses. */
+const IMAGE_TAG = /<img\b[^>]*>/gi;
+const IMAGE_SRC = /(\bsrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
+
+/**
+ * The pictures a reply or a forward quotes, carried into the new message.
+ *
+ * A quote is the original body, so its pictures were written as `<img src="cid:…">` — a reference
+ * that means something only inside the message they arrived in. The compose window shows them
+ * through the attachment route instead (`lib/mail-compose`), which is why the markup it posts holds
+ * `/api/mail/attachments/<id>?inline=1&…`: a URL only this installation can serve. A recipient has
+ * neither the cookie nor the token, and a `cid:` they cannot resolve is a broken picture, so each
+ * reference this message can carry becomes a real part again, with the Content-ID the original
+ * used, and its `src` goes back to `cid:` — the one spelling every mail client draws.
+ *
+ * The checks are the ones the forward path makes: the part must belong to the message being
+ * answered and that message must be in the mailbox this one is sent from, so a URL typed into the
+ * body by hand cannot pull bytes out of anybody else's mail. A picture whose bytes cannot be read,
+ * or that no longer fits in the message's budget, is taken out of the quote rather than sent as a
+ * link nobody can open.
+ *
+ * `budget` is what is left after the files somebody chose by hand: quoted pictures give way, since
+ * a reply that will not send because a signature carries nine images is not a failure the person
+ * writing it can do anything about.
+ */
+async function liftQuotedInlineImages(
+  html: string,
+  source: MirrorMessage | undefined,
+  mailboxId: string,
+  budget: { slots: number; bytes: number }
+): Promise<{ html: string; files: OutgoingAttachment[] }> {
+  if (!source || !/cid:|\/api\/mail\/attachments\//i.test(html)) return { html, files: [] };
+
+  const rows = (await listMailAttachments(source.id)).filter(
+    (row) => row.isInline && Boolean(row.contentId?.trim())
+  );
+  if (rows.length === 0) return { html, files: [] };
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  /** A raw `cid:` spelling → the attachment id it names, for a body that was never rewritten. */
+  const byContentId = cidResolver(
+    rows.map((row) => ({ contentId: row.contentId ?? '', value: row.id }))
+  );
+
+  /** The part a tag points at, or null when it points at something that is not one of these. */
+  const idOf = (tag: string): string | null => {
+    const src = IMAGE_SRC.exec(tag);
+    const value = (src?.[2] ?? src?.[3] ?? src?.[4] ?? '').trim();
+    if (!value) return null;
+    return /^cid:/i.test(value) ? byContentId(value.slice(4)) : inlineAttachmentIdOf(value);
+  };
+
+  const wanted: string[] = [];
+  for (const tag of html.match(IMAGE_TAG) ?? []) {
+    const id = idOf(tag);
+    if (id && byId.has(id) && !wanted.includes(id)) wanted.push(id);
+  }
+
+  if (wanted.length === 0) return { html, files: [] };
+
+  // The row's own size is checked before anything is downloaded: a part the mirror says is 30 MB
+  // is not worth a round trip to find out it does not fit.
+  const eligible = wanted.slice(0, Math.max(0, budget.slots)).flatMap((id) => {
+    const row = byId.get(id);
+    if (!row || (row.sizeBytes ?? 0) > ATTACHMENT_ONE_MAX) return [];
+    return [row];
+  });
+
+  const targets = await Promise.all(eligible.map((row) => mailAttachmentTarget(row.id)));
+  const accepted = eligible.flatMap((row, index) => {
+    const target = targets[index];
+    if (!target || target.messageId !== source.id || target.mailboxId !== mailboxId) return [];
+    return [{ row, target }];
+  });
+
+  const parts = await downloadAttachmentParts(
+    accepted.map(({ target }) => ({
+      mailboxId,
+      folderPath: target.folderPath,
+      uid: target.uid,
+      partId: target.partId,
+    }))
+  );
+
+  const files: OutgoingAttachment[] = [];
+  /** Attachment id → the bare Content-ID the new part carries, for the second pass. */
+  const carried = new Map<string, string>();
+  let remaining = Math.max(0, budget.bytes);
+
+  for (const [index, { row, target }] of accepted.entries()) {
+    const part = parts[index];
+    if (!part?.ok) continue;
+    if (part.bytes.byteLength > ATTACHMENT_ONE_MAX || part.bytes.byteLength > remaining) continue;
+
+    // The same Content-ID the original carried, minus its brackets — that is the spelling a `src`
+    // uses, and the one nodemailer writes back inside `Content-ID: <>`.
+    const contentId = (row.contentId ?? '').trim().replace(/^</, '').replace(/>$/, '');
+    const bare = contentId.replace(/["'<>\s]/g, '');
+    if (!bare) continue;
+
+    remaining -= part.bytes.byteLength;
+    carried.set(row.id, bare);
+    files.push({
+      filename: safeFilename(row.filename ?? `part-${target.partId}`),
+      contentType: row.contentType ?? 'application/octet-stream',
+      content: part.bytes,
+      cid: bare,
+    });
+  }
+
+  const rewritten = html.replace(IMAGE_TAG, (tag) => {
+    const id = idOf(tag);
+    if (!id) return tag;
+
+    const contentId = carried.get(id);
+    if (!contentId) {
+      // One of this message's own pictures that could not be carried. A link only this
+      // installation can open would reach the recipient as a broken image, so it leaves the quote.
+      return byId.has(id) ? '' : tag;
+    }
+
+    return tag.replace(IMAGE_SRC, (_attribute, lead: string) => `${lead}"cid:${contentId}"`);
+  });
+
+  return { html: rewritten, files };
 }
 
 
@@ -591,8 +735,22 @@ export async function sendMailAction(
   // Pasted pictures leave the markup here: each becomes a real part with a Content-ID, which is
   // the only form a mail client is guaranteed to draw (`lib/mail-inline-images`).
   const lifted = extractInlineImages(String(formData.get('html') ?? '').slice(0, BODY_MAX));
-  const html = lifted.html.slice(0, BODY_MAX);
-  const text = textAlternative(html);
+  const drafted = lifted.html.slice(0, BODY_MAX);
+
+  if (lifted.oversized) {
+    return refuse(
+      'One of the pictures pasted into the message is larger than 5 MB, which is more than an ' +
+        'inline picture may be. Attach it as a file instead.'
+    );
+  }
+
+  // Which message this answers, and therefore whose pictures the quote may carry. Worked out
+  // before the markup is examined, because a quoted picture is a part of that message — and only
+  // a message in the mailbox this one is sent from.
+  const mode = String(formData.get('mode') ?? 'new');
+  const sourceId = String(formData.get('sourceMessageId') ?? '').trim();
+  const source = sourceId ? await getMailMessage(sourceId) : undefined;
+  const answering = source && source.mailboxId === screen.mailboxId ? source : undefined;
 
   const attached = await readAttachments(
     formData,
@@ -605,31 +763,34 @@ export async function sendMailAction(
   );
   if (!attached.ok) return refuse(attached.error);
 
-  if (lifted.oversized) {
-    return refuse(
-      'One of the pictures pasted into the message is larger than 5 MB, which is more than an ' +
-        'inline picture may be. Attach it as a file instead.'
-    );
-  }
-
-  if (!text.trim() && attached.files.length === 0) {
-    return refuse('There is nothing to send yet: write a message or attach a file.');
-  }
-
   // Threading, only for a reply. A forward starts a conversation of its own, and a message whose
   // source belongs to another mailbox gets no headers at all rather than headers about a stranger.
-  const mode = String(formData.get('mode') ?? 'new');
-  const sourceId = String(formData.get('sourceMessageId') ?? '').trim();
-  const source = sourceId ? await getMailMessage(sourceId) : undefined;
   const threading =
-    (mode === 'reply' || mode === 'reply-all') && source && source.mailboxId === screen.mailboxId
-      ? threadingFor(composeSourceOf(source))
+    (mode === 'reply' || mode === 'reply-all') && answering
+      ? threadingFor(composeSourceOf(answering))
       : { inReplyTo: null, references: [] };
 
   const carried = await readOriginalAttachments(formData, source, screen.mailboxId);
   if (!carried.ok) return refuse(carried.error);
 
-  const files = [...attached.files, ...carried.files];
+  // The pictures the quote shows leave the markup here too, as parts carrying the Content-IDs the
+  // original used. They take what is left of the message's part count and size, so a reply that
+  // quotes a decorated signature still sends.
+  const quoted = await liftQuotedInlineImages(drafted, answering, screen.mailboxId, {
+    slots: ATTACHMENTS_MAX - attached.files.length - carried.files.length,
+    bytes:
+      ATTACHMENT_TOTAL_MAX -
+      [...attached.files, ...carried.files].reduce((sum, file) => sum + file.content.byteLength, 0),
+  });
+
+  const html = quoted.html.slice(0, BODY_MAX);
+  const text = textAlternative(html);
+
+  if (!text.trim() && attached.files.length === 0) {
+    return refuse('There is nothing to send yet: write a message or attach a file.');
+  }
+
+  const files = [...attached.files, ...quoted.files, ...carried.files];
   if (files.length > ATTACHMENTS_MAX) {
     return refuse(`That is ${files.length} parts; one message may carry ${ATTACHMENTS_MAX}.`);
   }
