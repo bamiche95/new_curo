@@ -30,14 +30,16 @@ export type UserFormState = {
  * a password into the HTML.
  */
 function readUserForm(formData: FormData): { values: Record<string, string>; input: UserInput } {
-  const name = String(formData.get('name') ?? '');
+  const firstName = String(formData.get('firstName') ?? '');
+  const lastName = String(formData.get('lastName') ?? '');
   const email = String(formData.get('email') ?? '');
+  const jobTitle = String(formData.get('jobTitle') ?? '');
   const password = String(formData.get('password') ?? '');
   const isAdmin = formData.get('isAdmin') !== null;
 
   return {
-    values: { name, email, password: '', isAdmin: isAdmin ? 'on' : '' },
-    input: { name, email, password, isAdmin },
+    values: { firstName, lastName, email, jobTitle, password: '', isAdmin: isAdmin ? 'on' : '' },
+    input: { firstName, lastName, email, jobTitle, password, isAdmin },
   };
 }
 

@@ -112,10 +112,11 @@ export function AppShell({
   mustChangePassword,
   children,
 }: {
-  user: { name: string; email: string; isAdmin: boolean };
+  user: { email: string; isAdmin: boolean; first_name: string; last_name: string; job_title: string | null };
   mustChangePassword: boolean;
   children: ReactNode;
 }) {
+  console.log('AppShell user:', user);
   const pathname = usePathname();
   // Desktop only: fold the sidebar down to an icon rail.
   const [collapsed, setCollapsed] = useState(false);
@@ -190,7 +191,7 @@ export function AppShell({
           <div className="ml-auto flex shrink-0 items-center justify-end gap-3">
             <MailAlerts />
             <div className="hidden text-right text-xs leading-tight sm:block">
-              <p className="font-medium text-zinc-900 dark:text-zinc-100">{user.name}</p>
+              <p className="font-medium text-zinc-900 dark:text-zinc-100">{user.first_name} {user.last_name}</p>
               <p className="text-zinc-500 dark:text-zinc-400">{user.email}</p>
             </div>
             <form action={logoutAction}>

@@ -8,6 +8,10 @@
  * EWS survives here for a single state: mailboxes saved before the switch are `protocol =
  * 'ews'` and are still checked over SOAP until an administrator opens one and saves it. A
  * save always writes `protocol = 'imap'`, so that state cannot be entered again.
+ *
+ * The signature is the one thing on this row that is mail rather than plumbing: it is what the
+ * mailbox's messages say about the sender (`signature_html`), it is written by hand, and it is
+ * read where a message is composed rather than where a message is fetched.
  */
 import 'server-only';
 
@@ -44,6 +48,13 @@ export type MailboxRow = {
   /** Read only while `protocol` is 'ews'. Empty for an IMAP mailbox. */
   ewsUrl: string;
   verifyTls: boolean;
+  /**
+   * The signature mail composed from this mailbox carries, as HTML — `null` when it has none.
+   *
+   * Read by the compose window and by the send action's "did you write anything?" check, and by
+   * nothing else: the settings screen is the only place that writes it (`saveMailboxSignature`).
+   */
+  signatureHtml: string | null;
   isActive: boolean;
   lastCheckedAt: Date | null;
   lastCheckStatus: string | null;
@@ -66,6 +77,7 @@ type RawMailbox = {
   sent_folder: string | null;
   ews_url: string;
   verify_tls: number;
+  signature_html: string | null;
   is_active: number;
   last_checked_at: Date | null;
   last_check_status: string | null;
@@ -74,7 +86,8 @@ type RawMailbox = {
 
 const MAILBOX_SELECT = `SELECT id, name, email, username, password_hint, protocol,
        imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, sent_folder,
-       ews_url, verify_tls, is_active, last_checked_at, last_check_status, last_check_message
+       ews_url, verify_tls, signature_html, is_active, last_checked_at, last_check_status,
+       last_check_message
   FROM exchange_mailboxes`;
 
 function toMailbox(row: RawMailbox): MailboxRow {
@@ -94,6 +107,7 @@ function toMailbox(row: RawMailbox): MailboxRow {
     sentFolder: row.sent_folder,
     ewsUrl: row.ews_url,
     verifyTls: Boolean(row.verify_tls),
+    signatureHtml: row.signature_html,
     isActive: Boolean(row.is_active),
     lastCheckedAt: row.last_checked_at,
     lastCheckStatus: row.last_check_status,
@@ -405,6 +419,60 @@ export async function saveMailbox(input: MailboxInput): Promise<MailboxWriteResu
   await run(`UPDATE exchange_mailboxes SET ${assignments.join(', ')} WHERE id = ?`, params);
 
   return { ok: true, id: existing.id };
+}
+
+/** What one signature may weigh, in characters of HTML. */
+export const MAILBOX_SIGNATURE_MAX = 200_000;
+
+export type SignatureWriteResult = { ok: true; saved: boolean } | { ok: false; error: string };
+
+/**
+ * Writes — or clears — the signature the mail from one mailbox carries.
+ *
+ * Its own write rather than a field on `saveMailbox`, for the same reason sending has its own
+ * reader: saving a host name and writing a page of HTML with pictures in it are different acts,
+ * and the second must not be able to fail because the first was incomplete. A form that carried
+ * both would also post a 100 KB signature back every time somebody corrected a port number.
+ *
+ * An emptied field clears it, stored as `NULL` rather than `''`, so "this mailbox has a
+ * signature" is one test everywhere it is asked.
+ *
+ * The cap is 200 KB because the body it is pasted into is capped at 1 MB by the send action
+ * (`BODY_MAX` in `lib/mail-actions`), and a signature carrying four `data:` pictures is about
+ * 100 KB. Much more than that is a photograph of a leaflet rather than a sign-off, and it would
+ * be paid for on every message sent.
+ *
+ * `affectedRows` is deliberately not checked: MySQL reports the rows an `UPDATE` *changed*, so
+ * saving an unchanged signature would come back as zero and be reported as a missing mailbox.
+ */
+export async function saveMailboxSignature(input: {
+  id: string;
+  html: string;
+}): Promise<SignatureWriteResult> {
+  const user = await verifySession();
+  if (!user.isAdmin) return { ok: false, error: 'Only an administrator can change a signature.' };
+
+  const id = String(input.id ?? '').trim();
+  if (!id) return { ok: false, error: 'No mailbox was named, so there is no signature to save.' };
+
+  const html = String(input.html ?? '').trim();
+  if (html.length > MAILBOX_SIGNATURE_MAX) {
+    return {
+      ok: false,
+      error:
+        `That signature is ${Math.round(html.length / 1024)} KB, and one may be ` +
+        `${MAILBOX_SIGNATURE_MAX / 1024} KB. Its pictures are almost always what makes it grow: ` +
+        'use a smaller copy of them, or point them at a picture that is already on the web site.',
+    };
+  }
+
+  await run('UPDATE exchange_mailboxes SET signature_html = ?, updated_at = ? WHERE id = ?', [
+    html || null,
+    new Date(),
+    id,
+  ]);
+
+  return { ok: true, saved: html.length > 0 };
 }
 
 export async function deleteMailbox(

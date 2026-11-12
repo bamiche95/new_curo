@@ -950,11 +950,32 @@ export function reportJoins(set: ReportFieldSet): [ReportJoin, ...ReportJoin[]] 
   return joins;
 }
 
+/**
+ * Administrator-defined report fields, keyed by the module whose records they belong to.
+ *
+ * They are passed in rather than registered at module load: the definitions live in the
+ * database and change at runtime, and a process-wide mutation would leak one request's
+ * fields into the next. Every registry lookup therefore takes this map as an optional
+ * last argument, so a report with no custom fields reads exactly as it did before.
+ */
+export type ReportExtraFields = Partial<Record<ReportSourceKey, ReportField[]>>;
+
+/** The custom fields that belong to one module, if any. */
+function extraModuleFields(
+  extras: ReportExtraFields | undefined,
+  module: ReportSourceKey
+): ReportField[] {
+  return extras?.[module] ?? [];
+}
+
 /** The fields of one module, as descriptors, in registry order. */
-export function moduleFields(def: ReportModuleDef): ReportField[] {
-  return def.fields
-    .map((key) => REPORT_FIELDS[key])
-    .filter((field): field is ReportField => Boolean(field));
+export function moduleFields(def: ReportModuleDef, extras?: ReportExtraFields): ReportField[] {
+  return [
+    ...def.fields
+      .map((key) => REPORT_FIELDS[key])
+      .filter((field): field is ReportField => Boolean(field)),
+    ...extraModuleFields(extras, def.key),
+  ];
 }
 
 /**
@@ -964,31 +985,48 @@ export function moduleFields(def: ReportModuleDef): ReportField[] {
 export type ReportFieldGroup = { key: ReportSourceKey; label: string; fields: ReportField[] };
 
 /** Every field the report can use: its own module's, then each extra's. */
-export function fieldsInReport(set: ReportFieldSet): ReportField[] {
-  return reportJoins(set).flatMap((join) => moduleFields(join.def));
+export function fieldsInReport(set: ReportFieldSet, extras?: ReportExtraFields): ReportField[] {
+  return reportJoins(set).flatMap((join) => moduleFields(join.def, extras));
 }
 
 /**
  * The same fields, grouped by the module that owns them — what the column picker shows
  * as one list per source, so a column's origin is never in doubt.
  */
-export function fieldGroupsInReport(set: ReportFieldSet): ReportFieldGroup[] {
+export function fieldGroupsInReport(
+  set: ReportFieldSet,
+  extras?: ReportExtraFields
+): ReportFieldGroup[] {
   return reportJoins(set).map((join) => ({
     key: join.def.key,
     label: join.def.label,
-    fields: moduleFields(join.def),
+    fields: moduleFields(join.def, extras),
   }));
 }
 
 /** The descriptor behind `key` — but only while the report actually has that module. */
-export function fieldInReport(set: ReportFieldSet, key: string): ReportField | undefined {
-  const owner = reportJoins(set).find((join) => join.def.fields.includes(key));
-  return owner ? REPORT_FIELDS[key] : undefined;
+export function fieldInReport(
+  set: ReportFieldSet,
+  key: string,
+  extras?: ReportExtraFields
+): ReportField | undefined {
+  const owner = reportJoins(set).find(
+    (join) => join.def.fields.includes(key) || extraModuleFields(extras, join.def.key).some((field) => field.key === key)
+  );
+  if (!owner) return undefined;
+  return (
+    REPORT_FIELDS[key] ??
+    extraModuleFields(extras, owner.def.key).find((field) => field.key === key)
+  );
 }
 
 /** An unknown key, or a field whose module is not part of the report, is not reportable. */
-export function isFieldInReport(set: ReportFieldSet, key: string): boolean {
-  return fieldInReport(set, key) !== undefined;
+export function isFieldInReport(
+  set: ReportFieldSet,
+  key: string,
+  extras?: ReportExtraFields
+): boolean {
+  return fieldInReport(set, key, extras) !== undefined;
 }
 
 /**
@@ -1010,8 +1048,8 @@ export function reportHiddenRules(set: ReportFieldSet): ReportHiddenRule[] {
 }
 
 /** The columns a fresh report on these modules starts with, in registry order. */
-export function defaultReportColumns(set: ReportFieldSet): string[] {
-  const fields = fieldsInReport(set);
+export function defaultReportColumns(set: ReportFieldSet, extras?: ReportExtraFields): string[] {
+  const fields = fieldsInReport(set, extras);
   const visible = fields.filter((field) => field.defaultVisible).map((field) => field.key);
   return visible.length > 0 ? visible : fields.slice(0, 3).map((field) => field.key);
 }

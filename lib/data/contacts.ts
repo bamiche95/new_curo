@@ -15,6 +15,23 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
 import type { ContactQueryState } from '@/lib/contact-query';
+import {
+  describeCustomFieldValue,
+  customFieldColumnKey,
+  normaliseCustomFieldValues,
+  type CustomFieldDefinition,
+  type CustomFieldStoredValue,
+  type CustomFieldSubmission,
+} from '@/lib/custom-fields';
+import {
+  deleteCustomFieldValues,
+  customFieldFilterSql,
+  customFieldSortSql,
+  getActiveCustomFields,
+  readCustomFieldValues,
+  readCustomFieldValuesForMany,
+  writeCustomFieldValues,
+} from '@/lib/data/custom-fields';
 import { customerScopeOf, type CustomerScope } from '@/lib/customer-scope';
 import {
   queryOne,
@@ -117,16 +134,29 @@ const SORT_SQL: Record<string, string> = {
 /** Translates the per-column filters into SQL. Values within one column are OR'd. */
 function buildContactWhere(
   state: ContactQueryState,
-  scope: CustomerScope | null = null
+  scope: CustomerScope | null = null,
+  customFields: CustomFieldDefinition[] = []
 ): { where: string; params: SqlParam[] } {
   // A contact of an archived customer is hidden with its customer, until an
   // administrator restores it from /customers/archived. Contacts of a customer the
   // reader cannot see follow that customer too.
   const clauses: string[] = ['cu.deleted_at IS NULL'];
   const params: SqlParam[] = [];
+  const customByColumn = new Map(customFields.map((field) => [customFieldColumnKey(field.key), field]));
 
   for (const [key, values] of Object.entries(state.filters)) {
     if (values.length === 0) continue;
+
+    if (key.startsWith('cf:')) {
+      const field = customByColumn.get(key);
+      if (!field) continue;
+      const filter = customFieldFilterSql({ field, recordIdSql: 't.id', values, range: {} });
+      if (!filter) continue;
+      clauses.push(filter.sql);
+      params.push(...filter.params);
+      continue;
+    }
+
     const sql = TEXT_FILTER_SQL[key];
     if (!sql) continue;
     clauses.push(`(${values.map(() => `${sql} LIKE ?`).join(' OR ')})`);
@@ -134,6 +164,16 @@ function buildContactWhere(
   }
 
   for (const [key, range] of Object.entries(state.ranges)) {
+    if (key.startsWith('cf:')) {
+      const field = customByColumn.get(key);
+      if (!field) continue;
+      const filter = customFieldFilterSql({ field, recordIdSql: 't.id', values: [], range });
+      if (!filter) continue;
+      clauses.push(filter.sql);
+      params.push(...filter.params);
+      continue;
+    }
+
     const sql = NUMERIC_FILTER_SQL[key];
     if (!sql) continue;
     if (range.min !== undefined) {
@@ -157,8 +197,9 @@ function buildContactWhere(
 /** The flexible contacts table query: multi-value filters, sorting and paging. */
 export async function listContacts(state: ContactQueryState): Promise<PagedResult<ContactTableRow>> {
   const user = await verifySession();
+  const customFields = await getActiveCustomFields('contact');
 
-  const { where, params } = buildContactWhere(state, customerScopeOf(user));
+  const { where, params } = buildContactWhere(state, customerScopeOf(user), customFields);
 
   const totalRow = await queryOne<{ total: number }>(
     `SELECT COUNT(*) AS total ${CONTACT_JOINS} ${where}`,
@@ -168,7 +209,16 @@ export async function listContacts(state: ContactQueryState): Promise<PagedResul
   const pageCount = Math.max(1, Math.ceil(total / state.size));
   const page = Math.min(Math.max(1, state.page), pageCount);
 
-  const orderBy = SORT_SQL[state.sort] ?? SORT_SQL.name;
+  let orderBy = SORT_SQL[state.sort] ?? SORT_SQL.name;
+  const sortParams: SqlParam[] = [];
+  const customSortField = state.customSort
+    ? customFields.find((field) => customFieldColumnKey(field.key) === state.customSort)
+    : undefined;
+  if (customSortField) {
+    const sort = customFieldSortSql(customSortField, 't.id');
+    orderBy = sort.sql;
+    sortParams.push(...sort.params);
+  }
   const direction = state.dir === 'desc' ? 'DESC' : 'ASC';
 
   const rows = await queryRows<ContactTableRow>(
@@ -177,8 +227,13 @@ export async function listContacts(state: ContactQueryState): Promise<PagedResul
      ${where}
       ORDER BY ${orderBy} ${direction}, t.last_name ASC, t.first_name ASC
       LIMIT ? OFFSET ?`,
-    [...params, state.size, (page - 1) * state.size]
+    [...params, ...sortParams, state.size, (page - 1) * state.size]
   );
+
+  if (rows.length > 0 && (state.customCols ?? []).length > 0) {
+    const values = await readCustomFieldValuesForMany('contact', rows.map((row) => row.id));
+    for (const row of rows) row.custom = values.get(row.id) ?? {};
+  }
 
   return { rows, total, page, pageCount };
 }
@@ -265,6 +320,8 @@ export type ContactInput = {
   lastName: string;
   email: string;
   phone: string;
+  /** The submitted `cf_*` inputs, keyed by field key. Re-validated in the data layer. */
+  customValues: CustomFieldSubmission;
 };
 
 export type ContactWriteResult =
@@ -358,6 +415,19 @@ async function validateContactInput(
   };
 }
 
+/** What a contact save needs from the custom-field layer, or the first rejection. */
+async function resolveContactCustomValues(
+  input: ContactInput
+): Promise<
+  | { ok: true; fields: CustomFieldDefinition[]; values: Record<string, CustomFieldStoredValue> }
+  | { ok: false; error: string; field?: string }
+> {
+  const fields = await getActiveCustomFields('contact');
+  const checked = normaliseCustomFieldValues(fields, input.customValues ?? {});
+  if (!checked.ok) return { ok: false, error: checked.error, field: checked.field };
+  return { ok: true, fields, values: checked.value };
+}
+
 
 /**
  * Appends one description-only row to a customer's activity trail (same connection
@@ -416,6 +486,9 @@ export async function createContact(input: ContactInput): Promise<ContactWriteRe
   if (!validated.ok) return validated;
   const value = validated.value;
 
+  const custom = await resolveContactCustomValues(input);
+  if (!custom.ok) return custom;
+
   const id = uuidv4();
   const name = contactName(value.firstName, value.lastName);
 
@@ -427,6 +500,8 @@ export async function createContact(input: ContactInput): Promise<ContactWriteRe
          VALUES (?, ?, ?, ?, ?, ?)`,
         [id, value.customerId, value.firstName, value.lastName, value.email, value.phone]
       );
+
+      await writeCustomFieldValues(connection, 'contact', id, custom.fields, custom.values, actor.id);
 
       await logActivityOn(connection, {
         customerId: value.customerId,
@@ -472,6 +547,20 @@ export async function updateContact(contactId: string, input: ContactInput): Pro
   if (!validated.ok) return validated;
   const value = validated.value;
 
+  const custom = await resolveContactCustomValues(input);
+  if (!custom.ok) return custom;
+  const previousCustom =
+    custom.fields.length > 0 ? await readCustomFieldValues('contact', contactId) : {};
+  // Only the fields whose printed value changed: a save that touched nothing else must
+  // not fill the trail with "unchanged" rows.
+  const customChanges = custom.fields
+    .map((field) => ({
+      field: `cf_${field.key}`,
+      previous: describeCustomFieldValue(field, previousCustom[field.key]),
+      next: describeCustomFieldValue(field, custom.values[field.key]),
+    }))
+    .filter((change) => change.previous !== change.next);
+
   try {
     return await withTransaction(async (connection) => {
       const current = await queryOneOn<CurrentContact>(
@@ -500,7 +589,9 @@ export async function updateContact(contactId: string, input: ContactInput): Pro
       }
 
       const moved = value.customerId !== current.customer_id;
-      if (!moved && changes.length === 0) return { ok: true as const, id: contactId };
+      if (!moved && changes.length === 0 && customChanges.length === 0) {
+        return { ok: true as const, id: contactId };
+      }
 
       await runOn(
         connection,
@@ -511,6 +602,19 @@ export async function updateContact(contactId: string, input: ContactInput): Pro
       );
 
       const name = contactName(value.firstName, value.lastName);
+
+      await writeCustomFieldValues(connection, 'contact', contactId, custom.fields, custom.values, actor.id);
+
+      for (const change of customChanges) {
+        await logFieldChangeOn(connection, {
+          customerId: value.customerId,
+          entityId: contactId,
+          fieldName: change.field,
+          previous: change.previous === '' ? null : change.previous,
+          next: change.next === '' ? null : change.next,
+          actorId: actor.id,
+        });
+      }
 
       if (moved) {
         // Both customers keep a note: the trail is per customer, so one row each side
@@ -583,6 +687,9 @@ async function deleteContactsOn(
   if (rows.length === 0) return [];
 
   const doomed = rows.map((row) => row.id);
+  // `custom_field_values` has no foreign key to `contacts` (polymorphic `entity_id`),
+  // so the contact's custom values are removed in the same transaction as the contact.
+  await deleteCustomFieldValues(connection, 'contact', doomed);
   await runOn(connection, `DELETE FROM contacts WHERE id IN (${placeholders(doomed)})`, doomed);
 
   // One batched INSERT: a whole page of names would otherwise be a round trip each.

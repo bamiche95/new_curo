@@ -4,7 +4,9 @@ import { notFound } from 'next/navigation';
 
 import { ContactDeleteButton } from '@/components/contact-detail/contact-delete-button';
 import { ContactForm, type ContactFormValues } from '@/components/contact-form';
+import { customFieldFormValues } from '@/lib/custom-fields';
 import { getContact, getCustomerOption } from '@/lib/data/contacts';
+import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
 import { contactName } from '@/lib/mentions';
 import { fromParam, withFrom } from '@/lib/return-to';
 
@@ -32,6 +34,11 @@ export default async function EditContactPage({
   if (!contact) notFound();
 
   const customer = await getCustomerOption(contact.customer_id);
+  const customFields = await getActiveCustomFields('contact');
+  const customValues = customFieldFormValues(
+    customFields,
+    await readCustomFieldValues('contact', contact.id)
+  );
 
   const values: ContactFormValues = {
     firstName: contact.first_name ?? '',
@@ -62,6 +69,8 @@ export default async function EditContactPage({
         contactId={contact.id}
         values={values}
         customer={customer}
+        customFields={customFields}
+        customValues={customValues}
         from={from}
       />
 

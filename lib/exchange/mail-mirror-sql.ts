@@ -350,6 +350,95 @@ export function attachmentInsertRows(input: {
 }
 
 /* ------------------------------------------------------------------------------------------
+ * Which customer an envelope belongs to
+ *
+ * `mail_messages.customer_id` and `contact_id` are the CRM's own columns: the server knows
+ * nothing about them, which is why the upsert above deliberately never touches them. They are
+ * what the customer's Emails tab and a contact's history read, and they are written here — from
+ * the one thing an envelope and a contact have in common, the address.
+ *
+ * ANY ADDRESS, AND WHY THAT IS ENOUGH
+ *
+ * A message is matched on any of its address fields, because a contact appears in To on the mail
+ * we send and in From on the mail they send back. When one message names two contacts of the
+ * same customer, only one of them can be `contact_id`, and MySQL picks whichever row the join
+ * reaches first — not something worth a second statement to control, because the customer is the
+ * same either way and the customer is what the Emails tab lists. A contact's own card reads the
+ * address as well (`lib/data/mail-links`), so the other one still sees the message.
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * "The address in `address` is one of the addresses listed in `column`", as an SQL condition.
+ *
+ * The mirror stores an address list the way a mail client shows it — `a@x.com, b@y.com`, joined
+ * with a comma *and a space* (`addressList` in `lib/exchange/mail-sync`) — so `FIND_IN_SET`, which
+ * counts the space as part of the second address, would only ever find the first. Both sides are
+ * stripped of whitespace and wrapped in commas instead.
+ *
+ * `LOCATE` rather than `LIKE`, because an underscore is ordinary in an address and `LIKE` would
+ * read it as a wildcard: `jo_bloggs@` must not match `joxbloggs@`.
+ *
+ * Both arguments are SQL expressions, never user input — every caller passes a column name and
+ * something built from another column, so nothing here can be injected through.
+ */
+export function addressListMatch(column: string, address: string): string {
+  return `LOCATE(CONCAT(',', ${address}, ','),
+                CONCAT(',', REPLACE(REPLACE(LOWER(${column}), ' ', ''), CHAR(9), ''), ',')) > 0`;
+}
+
+/** The address a contact is recognised by, on either side of a message. */
+const CONTACT_ADDRESS_MATCH = `(LOWER(c.email) = LOWER(m.from_email)
+      OR ${addressListMatch('m.to_emails', 'LOWER(c.email)')}
+      OR ${addressListMatch('m.cc_emails', 'LOWER(c.email)')})`;
+
+/**
+ * Links a batch of just-mirrored envelopes to the customer their contact belongs to.
+ *
+ * Only rows with no customer yet are touched, so running it again costs nothing and never
+ * overwrites a link somebody made by hand — an email sent from a quote records the quote's own
+ * contact (`linkMailMessage` in `lib/data/mail-mirror`), and that answer is better than one
+ * guessed from an address. `linked_at` is kept if it is already set, for the same reason.
+ *
+ * Binds, in order: the timestamp twice, then one id per message.
+ */
+export function linkMessagesSql(messageCount: number): string {
+  return `UPDATE mail_messages m
+  JOIN contacts c
+    ON c.customer_id IS NOT NULL
+   AND c.email IS NOT NULL
+   AND c.email <> ''
+   AND ${CONTACT_ADDRESS_MATCH}
+   SET m.customer_id = c.customer_id,
+       m.contact_id  = c.id,
+       m.linked_at   = COALESCE(m.linked_at, ?),
+       m.updated_at  = ?
+ WHERE m.id IN (${placeholders(messageCount)})
+   AND m.customer_id IS NULL`;
+}
+
+/**
+ * The same statement for everything the mirror already holds, which is what
+ * `scripts/backfill-mail-links.mjs` runs: mail that arrived before this rule existed has no
+ * customer, and re-reading it from the server to find out would be absurd — the addresses are
+ * already in the table.
+ *
+ * Binds: the timestamp twice, then the mailbox id when one was named.
+ */
+export function linkPendingSql(scopedToMailbox: boolean): string {
+  return `UPDATE mail_messages m
+  JOIN contacts c
+    ON c.customer_id IS NOT NULL
+   AND c.email IS NOT NULL
+   AND c.email <> ''
+   AND ${CONTACT_ADDRESS_MATCH}
+   SET m.customer_id = c.customer_id,
+       m.contact_id  = c.id,
+       m.linked_at   = COALESCE(m.linked_at, ?),
+       m.updated_at  = ?
+ WHERE m.customer_id IS NULL${scopedToMailbox ? '\n   AND m.mailbox_id = ?' : ''}`;
+}
+
+/* ------------------------------------------------------------------------------------------
  * The mailbox row's sync health
  * ------------------------------------------------------------------------------------------ */
 

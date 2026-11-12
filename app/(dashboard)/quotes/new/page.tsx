@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 
 import { QuoteForm } from '@/components/quote-form';
 import { verifySession } from '@/lib/auth/dal';
+import { customFieldInitialFormValues } from '@/lib/custom-fields';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
 import { getQuoteCustomerContext, getQuoteTypeOptions, nextQuoteNo } from '@/lib/data/quotes';
 
 export const metadata: Metadata = {
@@ -45,6 +47,7 @@ export default async function NewQuotePage({
     nextQuoteNo(),
     requested ? getQuoteCustomerContext(requested) : Promise.resolve(null),
   ]);
+  const customFields = await getActiveCustomFields('quote');
 
   const today = new Date();
   const validUntil = new Date(today.getTime() + VALID_DAYS * 86_400_000);
@@ -74,6 +77,8 @@ export default async function NewQuotePage({
         nextQuoteNo={nextNo}
         today={isoDate(today)}
         validFor={isoDate(validUntil)}
+        customFields={customFields}
+        customValues={customFieldInitialFormValues(customFields)}
       />
     </div>
   );

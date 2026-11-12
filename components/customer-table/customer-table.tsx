@@ -22,8 +22,10 @@ import {
   type CustomerColumnKey,
   type CustomerQueryState,
 } from '@/lib/customer-query';
+import type { CustomFieldColumn, CustomFieldColumnOption } from '@/lib/custom-fields';
 import type { CustomerTableRow, LookupOption } from '@/lib/data/types';
 import { formatNumber } from '@/lib/format';
+import type { BaseColumnDef } from '@/lib/table-query';
 
 const buttonClasses =
   'crm-secondary-button inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:cursor-not-allowed disabled:opacity-40';
@@ -39,6 +41,9 @@ const filterCell =
 /** Stable empty value, so "nothing is selected" never creates a new object. */
 const NO_SELECTION: RowSelectionState = {};
 
+/** What the table needs to know about one column, built-in or administrator-defined. */
+type ColumnLike = BaseColumnDef<string> & { options?: CustomFieldColumnOption[] };
+
 type Props = {
   rows: CustomerTableRow[];
   total: number;
@@ -48,6 +53,8 @@ type Props = {
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /** The administrator-defined columns this table offers, in configured order. */
+  customColumns?: CustomFieldColumn[];
   /**
    * A sentence shown under the empty state when the reader's customer scope is narrowed:
    * an empty table can mean "outside your scope" as easily as "no match", and the two
@@ -73,6 +80,7 @@ export function CustomerTable({
   statuses,
   industries,
   owners,
+  customColumns = [],
   emptyStateHint,
 }: Props) {
   const router = useRouter();
@@ -94,13 +102,56 @@ export function CustomerTable({
   });
   const rowSelection = selection.signature === rowSignature ? selection.ids : NO_SELECTION;
 
+  const customByKey = useMemo(
+    () => new Map(customColumns.map((column) => [column.key, column])),
+    [customColumns]
+  );
+  const visibleCustom = state.customCols ?? [];
+
   const visibility = useMemo(
     () =>
-      Object.fromEntries(
-        CUSTOMER_COLUMNS.map((column) => [column.key, state.cols.includes(column.key)])
-      ) as Record<string, boolean>,
-    [state.cols]
+      Object.fromEntries([
+        ...CUSTOMER_COLUMNS.map((column) => [column.key, state.cols.includes(column.key)]),
+        ...customColumns.map((column) => [column.key, (state.customCols ?? []).includes(column.key)]),
+      ]) as Record<string, boolean>,
+    [state.cols, state.customCols, customColumns]
   );
+
+  /** The picker's list: the registry columns plus the administrator-defined ones. */
+  const pickerColumns = useMemo<BaseColumnDef<string>[]>(
+    () => [
+      ...CUSTOMER_COLUMNS.map((column) => ({ ...column })),
+      ...customColumns.map((column) => ({
+        key: column.key,
+        label: column.label,
+        filter: column.filter,
+        defaultVisible: false,
+        sortable: true,
+        emptyLabel: column.emptyLabel,
+      })),
+    ],
+    [customColumns]
+  );
+
+  /** One lookup for every header and filter cell, built-in or custom. */
+  const definitionFor = (key: string): ColumnLike => {
+    const custom = customByKey.get(key);
+    if (custom) {
+      return {
+        key: custom.key,
+        label: custom.label,
+        filter: custom.filter,
+        defaultVisible: false,
+        sortable: true,
+        emptyLabel: custom.emptyLabel,
+        options: custom.options,
+      };
+    }
+    return columnDef(key as CustomerColumnKey);
+  };
+
+  const visibleCount = state.cols.length + visibleCustom.length;
+  const columnCount = CUSTOMER_COLUMNS.length + customColumns.length;
 
   /**
    * The picklist editors need the lookup lists, so the column definitions are built
@@ -113,8 +164,15 @@ export function CustomerTable({
    */
   const listHref = listReturnHref(state);
   const columns = useMemo(
-    () => createCustomerColumns({ statuses, industries, owners, listHref }),
-    [statuses, industries, owners, listHref]
+    () =>
+      createCustomerColumns({
+        statuses,
+        industries,
+        owners,
+        customColumns,
+        listHref,
+      }),
+    [statuses, industries, owners, customColumns, listHref]
   );
 
   /** Every change re-runs the server query; the URL remains the source of truth. */
@@ -134,7 +192,13 @@ export function CustomerTable({
     onColumnVisibilityChange: (updater) => {
       const next = typeof updater === 'function' ? updater(visibility) : updater;
       const cols = CUSTOMER_COLUMNS.filter((column) => next[column.key]).map((column) => column.key);
-      apply({ cols: cols.length > 0 ? cols : [...DEFAULT_COLUMNS] });
+      const custom = customColumns
+        .filter((column) => next[column.key])
+        .map((column) => column.key);
+      apply({
+        cols: cols.length + custom.length > 0 ? cols : [...DEFAULT_COLUMNS],
+        customCols: custom,
+      });
     },
     onRowSelectionChange: (updater) => {
       setSelection((current) => {
@@ -204,20 +268,36 @@ export function CustomerTable({
               onClick={() => setOpenColumns((open) => !open)}
             >
               <SlidersHorizontal aria-hidden="true" size={14} />
-              Columns ({state.cols.length}/{CUSTOMER_COLUMNS.length})
+              Columns ({visibleCount}/{columnCount})
             </button>
             {openColumns ? (
               <div className="absolute left-0 z-40 mt-2 w-60 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl ring-1 ring-black/5 dark:border-zinc-700 dark:bg-zinc-900 dark:ring-white/5">
                 <ColumnPicker
-                  columns={CUSTOMER_COLUMNS}
+                  columns={pickerColumns}
                   visible={visibility}
                   onToggle={(key, next) => {
+                    // A `cf:` key lives in `customCols`; a registry key in `cols`.
+                    if (customByKey.has(key)) {
+                      const custom = next
+                        ? [...visibleCustom, key]
+                        : visibleCustom.filter((item) => item !== key);
+                      if (state.cols.length + custom.length === 0) return;
+                      apply({ customCols: custom });
+                      return;
+                    }
+
                     const cols = next
-                      ? [...state.cols, key]
+                      ? [...state.cols, key as CustomerColumnKey]
                       : state.cols.filter((item) => item !== key);
-                    apply({ cols: cols.length > 0 ? cols : [...DEFAULT_COLUMNS] });
+                    if (cols.length + visibleCustom.length === 0) return;
+                    apply({ cols });
                   }}
-                  onReset={() => apply({ cols: [...DEFAULT_COLUMNS] })}
+                  onReset={() =>
+                    apply({
+                      cols: [...DEFAULT_COLUMNS],
+                      customCols: customColumns.map((column) => column.key),
+                    })
+                  }
                 />
               </div>
             ) : null}
@@ -290,9 +370,9 @@ export function CustomerTable({
         <div className="min-h-0 flex-1 overflow-auto">
           <Form id="customer-filters" action="/customers" scroll={false}>
             {/* Sort, columns, page size and the active view survive a search. */}
-            <input type="hidden" name="sort" value={state.sort} />
+            <input type="hidden" name="sort" value={state.customSort ?? state.sort} />
             <input type="hidden" name="dir" value={state.dir} />
-            <input type="hidden" name="cols" value={state.cols.join(',')} />
+            <input type="hidden" name="cols" value={[...state.cols, ...visibleCustom].join(',')} />
             <input type="hidden" name="size" value={state.size} />
             {/* `view=` (empty) is the explicit unsaved marker, so it has to survive
                 a search/sort/paginate post too: without it the resulting URL
@@ -318,9 +398,10 @@ export function CustomerTable({
                       />
                     </th>
                     {headerGroup.headers.map((header) => {
-                      const key = header.column.id as CustomerColumnKey;
-                      const definition = columnDef(key);
-                      const sorted = state.sort === key;
+                      const key = header.column.id;
+                      const definition = definitionFor(key);
+                      const sorted = state.customSort ? state.customSort === key : state.sort === key;
+                      const custom = customByKey.has(key);
 
                       return (
                         <th
@@ -339,7 +420,14 @@ export function CustomerTable({
                               className={`inline-flex items-center gap-1 uppercase tracking-wider transition hover:text-zinc-900 dark:hover:text-zinc-50 ${
                                 sorted ? 'text-zinc-900 dark:text-zinc-50' : ''
                               }`}
-                              onClick={() => apply({ sort: key, dir: sorted && state.dir === 'asc' ? 'desc' : 'asc' })}
+                              onClick={() =>
+                                apply({
+                                  ...(custom
+                                    ? { customSort: key }
+                                    : { sort: key as CustomerColumnKey, customSort: null }),
+                                  dir: sorted && state.dir === 'asc' ? 'desc' : 'asc',
+                                })
+                              }
                             >
                               {definition.label}
                               {sorted ? (
@@ -361,8 +449,8 @@ export function CustomerTable({
                 <tr>
                   <th className={`${filterCell} px-3`} />
                   {table.getVisibleLeafColumns().map((column) => {
-                    const key = column.id as CustomerColumnKey;
-                    const definition = columnDef(key);
+                    const key = column.id;
+                    const definition = definitionFor(key);
 
                     return (
                       <th key={column.id} className={filterCell}>
@@ -371,13 +459,14 @@ export function CustomerTable({
                           values={state.filters[key] ?? []}
                           range={state.ranges[key] ?? {}}
                           options={
-                            key === 'status'
+                            definition.options ??
+                            (key === 'status'
                               ? statuses
                               : key === 'industry'
                                 ? industries
                                 : key === 'assigned_to'
                                   ? owners
-                                  : []
+                                  : [])
                           }
                         />
                       </th>
@@ -406,7 +495,7 @@ export function CustomerTable({
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {table.getRowModel().rows.length === 0 ? (
                   <tr>
-                    <td colSpan={state.cols.length + 1} className="px-4 py-16 text-center">
+                    <td colSpan={visibleCount + 1} className="px-4 py-16 text-center">
                       <div className="mx-auto flex max-w-xs flex-col items-center gap-2">
                         <span className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500">
                           <Users aria-hidden="true" size={18} />
@@ -449,7 +538,7 @@ export function CustomerTable({
                           <td
                             key={cell.id}
                             className={`group/cell px-4 py-3.5 text-zinc-600 dark:text-zinc-300 ${
-                              columnDef(cell.column.id as CustomerColumnKey).align === 'right' ? 'text-right tabular-nums' : ''
+                              definitionFor(cell.column.id).align === 'right' ? 'text-right tabular-nums' : ''
                             }`}
                           >
                             <table.FlexRender cell={cell} />

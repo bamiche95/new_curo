@@ -1,0 +1,31 @@
+-- 018_mail_signature.sql
+--
+-- The signature a mailbox's mail carries, stored on the mailbox itself.
+--
+-- WHY IT LIVES ON THE MAILBOX
+--
+-- A signature belongs to an address, not to a person and not to a message: mail sent from
+-- sam.kinder@recman.com must say Sam Kinder, and mail from a shared accounts@ address must not.
+-- One row per mailbox is therefore the only place it cannot go wrong -- the same rule Outlook
+-- applies, where a signature is attached to the account it is written for.
+--
+-- WHY HTML, AND WHY `mediumtext`
+--
+-- The signature is a table with colours, a logo and a footer disclaimer, which is what an email
+-- actually carries. Storing it as plain text would mean rebuilding that markup on every send,
+-- and storing it as a reference to a template would split one answer across two tables.
+-- `mediumtext` (16 MB) rather than `text` (64 KB) because the pictures inside it are `data:`
+-- URLs -- a logo and an accreditation strip are roughly 100 KB of base64 before anything else is
+-- added. The save path refuses anything above 200 KB (`MAILBOX_SIGNATURE_MAX`), so this column's
+-- size is headroom, not a target: a message's whole body is capped at 1 MB and the signature
+-- counts against that.
+--
+-- WHY NULL MEANS "NO SIGNATURE"
+--
+-- An empty string and NULL would both mean nothing to insert, and two spellings of one state is
+-- one too many: the save path writes NULL when the field is emptied, so `signature_html IS NULL`
+-- is the only test any reader needs.
+--
+-- Applied by scripts/migrate-mail-signature.mjs (npm run db:migrate-mail-signature).
+
+ALTER TABLE `exchange_mailboxes` ADD COLUMN `signature_html` mediumtext NULL AFTER `verify_tls`;

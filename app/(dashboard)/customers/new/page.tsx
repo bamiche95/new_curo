@@ -3,7 +3,9 @@ import Link from 'next/link';
 
 import { CustomerForm, type CustomerFormValues } from '@/components/customer-form';
 import { verifySession } from '@/lib/auth/dal';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
 import { getLookupOptions } from '@/lib/data/customers';
+import { customFieldInitialFormValues } from '@/lib/custom-fields';
 
 export const metadata: Metadata = {
   title: 'New customer',
@@ -32,6 +34,7 @@ const EMPTY_CUSTOMER: CustomerFormValues = {
 export default async function NewCustomerPage() {
   await verifySession();
   const { statuses, industries, owners } = await getLookupOptions();
+  const customFields = await getActiveCustomFields('customer');
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -54,6 +57,8 @@ export default async function NewCustomerPage() {
         statuses={statuses}
         industries={industries}
         owners={owners}
+        customFields={customFields}
+        customValues={customFieldInitialFormValues(customFields)}
       />
     </div>
   );

@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { CustomerScopeNotice } from '@/components/customer-scope-notice';
 import { QuotesTable } from '@/components/quote-table/quotes-table';
 import { verifySession } from '@/lib/auth/dal';
+import { customFieldColumns } from '@/lib/custom-fields';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
 import {
   countQuotesAwaitingDeletion,
   getQuoteLookupOptions,
@@ -39,7 +41,11 @@ export default async function QuotesPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const params = (await searchParams) as RawParams;
-  const state = parseQuoteQuery(params);
+  const customColumns = customFieldColumns(await getActiveCustomFields('quote'));
+  const state = parseQuoteQuery(
+    params,
+    customColumns.map((column) => column.key)
+  );
   const user = await verifySession();
   const [result, options, nextNo, awaiting, scopeSummary] = await Promise.all([
     listQuotes(state),
@@ -91,6 +97,7 @@ export default async function QuotesPage({
         statuses={options.statuses}
         isAdmin={user.isAdmin}
         awaiting={awaiting}
+        customColumns={customColumns}
         emptyStateHint={scopeEmptyStateHint(scopeSummary)}
       />
     </div>

@@ -54,12 +54,20 @@ import {
   listMailAttachments,
   listMirrorMailboxes,
   mailAttachmentTarget,
+  mailboxSignature,
   restoreMailMessage,
   type AttachmentTarget,
   type MirrorMessage,
 } from '@/lib/data/mail-mirror';
 import { describeImapFailure, withImapClient } from '@/lib/exchange/imap-client';
-import { bareAddress, composeSourceOf, entriesOf, textAlternative, threadingFor } from '@/lib/mail-compose';
+import {
+  bareAddress,
+  composeSourceOf,
+  entriesOf,
+  isSignatureOnly,
+  textAlternative,
+  threadingFor,
+} from '@/lib/mail-compose';
 import { downloadAttachmentParts } from '@/lib/mail-attachment';
 import { cidResolver } from '@/lib/mail-cid';
 import { inlineAttachmentIdOf } from '@/lib/mail-inline';
@@ -786,7 +794,23 @@ export async function sendMailAction(
   const html = quoted.html.slice(0, BODY_MAX);
   const text = textAlternative(html);
 
-  if (!text.trim() && attached.files.length === 0) {
+  // A compose window opens with the mailbox's signature already in the body, so the old test —
+  // "is there any text?" — would now send a window nobody typed in. The template is read here
+  // rather than posted with the form, and resolved for the same sender the compose window resolved
+  // it for (`MailComposer`), so what the body is judged against is exactly what the window opened
+  // with: an untouched window sends nothing, and a window whose signature a person edited sends.
+  const written =
+    text.trim() !== '' &&
+    !isSignatureOnly(
+      text,
+      await mailboxSignature(screen.mailboxId, {
+        firstName: user.firstName,
+        lastName: user.lastName,
+        jobTitle: user.jobTitle,
+      })
+    );
+
+  if (!written && attached.files.length === 0) {
     return refuse('There is nothing to send yet: write a message or attach a file.');
   }
 

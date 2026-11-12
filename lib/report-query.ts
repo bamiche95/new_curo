@@ -48,6 +48,7 @@ import {
   type ReportJoinMode,
   type ReportLookupKey,
   type ReportOperator,
+  type ReportExtraFields,
   type ReportSource,
   type ReportSourceKey,
 } from '@/lib/report-fields';
@@ -106,6 +107,16 @@ export type ReportQueryState = {
   reportId: string | null;
   /** Show archived customers too (off: exactly what the tables show). */
   includeArchived: boolean;
+  /**
+   * The administrator-defined fields this request may report on, keyed by the module
+   * that owns them.
+   *
+   * Request-scoped and never part of a URL or a saved report: it is filled in when the
+   * state is read from the database and carried through the spreads, so the SQL builder
+   * and the client builder resolve exactly the same field list without either of them
+   * reaching for a process-wide registry.
+   */
+  extras?: ReportExtraFields;
   /** Show quotes marked for deletion too. */
   includeMarked: boolean;
 };
@@ -240,7 +251,11 @@ function dedupe(values: string[]): string[] {
  * and carry exactly the values it asks for — a half-filled `between` is dropped
  * rather than guessed at.
  */
-export function parseReportFilter(raw: string, set: ReportFieldSet): ReportFilter | null {
+export function parseReportFilter(
+  raw: string,
+  set: ReportFieldSet,
+  extras?: ReportExtraFields
+): ReportFilter | null {
   const firstColon = raw.indexOf(':');
   if (firstColon <= 0) return null;
   const secondColon = raw.indexOf(':', firstColon + 1);
@@ -252,7 +267,7 @@ export function parseReportFilter(raw: string, set: ReportFieldSet): ReportFilte
   // value keeps the colon in its time.
   const valuePart = secondColon === -1 ? '' : raw.slice(secondColon + 1);
 
-  const field = fieldInReport(set, key);
+  const field = fieldInReport(set, key, extras);
   if (!field) return null;
   if (!(op in REPORT_OPERATORS)) return null;
   if (!operatorsForType(field.type).includes(op)) return null;
@@ -290,13 +305,17 @@ export function parseReportFilter(raw: string, set: ReportFieldSet): ReportFilte
 }
 
 /** One `agg` parameter (`quote.amount:sum`) back into a measure, or `null`. */
-export function parseReportMeasure(raw: string, set: ReportFieldSet): ReportMeasure | null {
+export function parseReportMeasure(
+  raw: string,
+  set: ReportFieldSet,
+  extras?: ReportExtraFields
+): ReportMeasure | null {
   const measure = parseMeasureKey(raw);
   if (!measure) return null;
   if (measure.key === ROW_COUNT_KEY) {
     return measure.fn === 'count' ? { key: ROW_COUNT_KEY, fn: 'count' } : null;
   }
-  const field = fieldInReport(set, measure.key);
+  const field = fieldInReport(set, measure.key, extras);
   if (!field) return null;
   if (!aggregateFunctionsForType(field.type).includes(measure.fn)) return null;
   return measure;
@@ -337,7 +356,11 @@ function restrictSources(base: ReportSourceKey, sources: unknown, isAdmin: boole
  * layer runs it again, because a caller could otherwise hand it a state built by
  * hand.
  */
-export function restrictReportState(state: ReportQueryState, isAdmin: boolean): ReportQueryState {
+export function restrictReportState(
+  state: ReportQueryState,
+  isAdmin: boolean,
+  extras?: ReportExtraFields
+): ReportQueryState {
   const base = isReportSourceAllowed(state.base, isAdmin) ? state.base : DEFAULT_REPORT_SOURCE;
   const sources = restrictSources(base, state.sources, isAdmin);
 
@@ -350,19 +373,20 @@ export function restrictReportState(state: ReportQueryState, isAdmin: boolean): 
     .map((filter) =>
       parseReportFilter(
         `${filter.key}:${filter.op}:${filter.values.map(escapeFilterValue).join('|')}`,
-        set
+        set,
+        extras
       )
     )
     .filter((filter): filter is ReportFilter => filter !== null);
 
   const cols = dedupe(
-    (Array.isArray(state.cols) ? state.cols : []).filter((key) => isFieldInReport(set, key))
+    (Array.isArray(state.cols) ? state.cols : []).filter((key) => isFieldInReport(set, key, extras))
   );
-  const fallbackCols = defaultReportColumns(set);
+  const fallbackCols = defaultReportColumns(set, extras);
   const chosenCols = cols.length > 0 ? cols : fallbackCols;
 
   const requestedGroup = dedupe(
-    (Array.isArray(state.group) ? state.group : []).filter((key) => isFieldInReport(set, key))
+    (Array.isArray(state.group) ? state.group : []).filter((key) => isFieldInReport(set, key, extras))
   ).slice(0, MAX_GROUP_FIELDS);
 
   // A group is always one of the report's own columns: its value is drawn from a column,
@@ -371,7 +395,7 @@ export function restrictReportState(state: ReportQueryState, isAdmin: boolean): 
   // that column added rather than dropped, and gets exactly the groups it asked for. The
   // added columns go last in registry order, which leaves a report that already lists them
   // (and every plain report) byte for byte as it was.
-  const registryOrder = fieldsInReport(set).map((field) => field.key);
+  const registryOrder = fieldsInReport(set, extras).map((field) => field.key);
   const addedGroups = requestedGroup
     .filter((key) => !chosenCols.includes(key))
     .sort((a, b) => registryOrder.indexOf(a) - registryOrder.indexOf(b));
@@ -380,7 +404,7 @@ export function restrictReportState(state: ReportQueryState, isAdmin: boolean): 
 
   const measures = dedupe(
     (Array.isArray(state.measures) ? state.measures : [])
-      .map((measure) => parseReportMeasure(`${measure.key}:${measure.fn}`, set))
+      .map((measure) => parseReportMeasure(`${measure.key}:${measure.fn}`, set, extras))
       .filter((measure): measure is ReportMeasure => measure !== null)
       .map(measureKey)
   )
@@ -415,6 +439,7 @@ export function restrictReportState(state: ReportQueryState, isAdmin: boolean): 
     reportId: state.reportId ?? null,
     includeArchived: Boolean(state.includeArchived),
     includeMarked: Boolean(state.includeMarked),
+    extras: extras ?? state.extras,
   };
 }
 
@@ -448,15 +473,23 @@ export function joinParam(source: ReportSource): string {
 }
 
 /** Every filter a URL carries, in the order it carries them. */
-export function filtersFromParams(params: RawParams, set: ReportFieldSet): ReportFilter[] {
+export function filtersFromParams(
+  params: RawParams,
+  set: ReportFieldSet,
+  extras?: ReportExtraFields
+): ReportFilter[] {
   return toArray(params.f)
-    .map((raw) => parseReportFilter(raw, set))
+    .map((raw) => parseReportFilter(raw, set, extras))
     .filter((filter): filter is ReportFilter => filter !== null);
 }
 
-export function measuresFromParams(params: RawParams, set: ReportFieldSet): ReportMeasure[] {
+export function measuresFromParams(
+  params: RawParams,
+  set: ReportFieldSet,
+  extras?: ReportExtraFields
+): ReportMeasure[] {
   return toArray(params.agg)
-    .map((raw) => parseReportMeasure(raw, set))
+    .map((raw) => parseReportMeasure(raw, set, extras))
     .filter((measure): measure is ReportMeasure => measure !== null);
 }
 
@@ -468,7 +501,10 @@ export function measuresFromParams(params: RawParams, set: ReportFieldSet): Repo
  * module's own defaults (a quote report still shows its customer and its contact);
  * `join=none` is how a link says it wants none.
  */
-export function parseReportQuery(params: RawParams, options: { isAdmin: boolean }): ReportQueryState {
+export function parseReportQuery(
+  params: RawParams,
+  options: { isAdmin: boolean; extras?: ReportExtraFields }
+): ReportQueryState {
   const requested = firstParam(params, 'base') ?? firstParam(params, 'entity');
   const base: ReportSourceKey =
     requested && isReportSource(requested) && isReportSourceAllowed(requested, options.isAdmin)
@@ -487,11 +523,11 @@ export function parseReportQuery(params: RawParams, options: { isAdmin: boolean 
   const raw: ReportQueryState = {
     base,
     sources,
-    filters: filtersFromParams(params, set),
+    filters: filtersFromParams(params, set, options.extras),
     logic: firstParam(params, 'logic') === 'any' ? 'any' : 'all',
     cols: fieldParams(params, 'c'),
     group: fieldParams(params, 'group'),
-    measures: measuresFromParams(params, set),
+    measures: measuresFromParams(params, set, options.extras),
     sort: firstParam(params, 'sort') ?? '',
     dir: firstParam(params, 'dir') === 'desc' ? 'desc' : 'asc',
     size: Number(firstParam(params, 'size') ?? DEFAULT_REPORT_SIZE),
@@ -501,7 +537,7 @@ export function parseReportQuery(params: RawParams, options: { isAdmin: boolean 
     includeMarked: firstParam(params, 'marked') === '1',
   };
 
-  return restrictReportState(raw, options.isAdmin);
+  return restrictReportState(raw, options.isAdmin, options.extras);
 }
 
 /**
@@ -630,7 +666,8 @@ export function savedReportToState(
   sourceKey: ReportSourceKey,
   url: ReportQueryState,
   params: RawParams,
-  isAdmin: boolean
+  isAdmin: boolean,
+  extras?: ReportExtraFields
 ): ReportQueryState {
   const saved = configOf(config);
   const has = (name: string) => params[name] !== undefined;
@@ -666,7 +703,7 @@ export function savedReportToState(
     includeMarked: has('marked') ? url.includeMarked : Boolean(saved.includeMarked),
   };
 
-  return restrictReportState(state, isAdmin);
+  return restrictReportState(state, isAdmin, extras);
 }
 
 /* ----------------------------------------------------------------- labels */
@@ -681,9 +718,10 @@ export type ReportOptionName = (lookup: ReportLookupKey, id: string) => string |
 export function describeReportFilter(
   filter: ReportFilter,
   set: ReportFieldSet,
-  optionName?: ReportOptionName
+  optionName?: ReportOptionName,
+  extras?: ReportExtraFields
 ): string {
-  const field = fieldInReport(set, filter.key);
+  const field = fieldInReport(set, filter.key, extras);
   const spec = REPORT_OPERATORS[filter.op];
   if (!field || !spec) return filter.key;
 
@@ -713,7 +751,8 @@ export function resolveReportState(
   url: ReportQueryState,
   saved: { entity: string; config: unknown } | null,
   params: RawParams,
-  isAdmin: boolean
+  isAdmin: boolean,
+  extras?: ReportExtraFields
 ): ReportQueryState {
   if (!saved) return url;
 
@@ -727,6 +766,6 @@ export function resolveReportState(
       ? (saved.entity as ReportSourceKey)
       : url.base;
 
-  return savedReportToState(saved.config, sourceKey, url, params, isAdmin);
+  return savedReportToState(saved.config, sourceKey, url, params, isAdmin, extras);
 }
 

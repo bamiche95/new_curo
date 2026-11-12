@@ -3,6 +3,7 @@
  * types can be used from anywhere).
  */
 
+import type { CustomFieldValues } from '@/lib/custom-fields';
 import type { QuoteLayout, QuoteLineValues, QuoteMoneyCell } from '@/lib/quote-layout';
 
 export type PagedResult<TRow> = {
@@ -241,8 +242,14 @@ export type CustomerStatusRow = {
  */
 export type UserRow = {
   id: string;
+  /** `first_name` and `last_name` joined — the one-cell form every other screen reads. */
   name: string;
+  /** The two parts the users screen edits and the signature prints. NULL on a row nobody split. */
+  first_name: string | null;
+  last_name: string | null;
   email: string;
+  /** Printed under their name in the email signature; NULL when nobody has written one. */
+  job_title: string | null;
   is_admin: number;
   must_change_password: number;
   /** True once a password has been set; a NULL hash means the account cannot sign in. */
@@ -316,6 +323,12 @@ export type CustomerTableRow = {
   phone: string | null;
   communications: number;
   vtiger: number | null;
+  /**
+   * Administrator-defined values, keyed by field key. Only present when one of the
+   * table's visible columns is a custom field, so a table without them reads exactly
+   * as it did before this feature existed.
+   */
+  custom?: CustomFieldValues;
 };
 
 /** A saved table view, already parsed out of its JSON columns. */
@@ -361,6 +374,8 @@ export type ContactTableRow = {
   customer_name: string;
   customer_account_no: string;
   vtiger: number | null;
+  /** Administrator-defined values, keyed by field key (only when a custom column is shown). */
+  custom?: CustomFieldValues;
 };
 
 /** A contact on its own record page (the same fields as a table row). */
@@ -403,6 +418,8 @@ export type QuoteTableRow = {
   created_at: Date;
   /** The legacy CRM's quote id, NULL until the legacy quotes are imported. */
   vtiger: number | null;
+  /** Administrator-defined values, keyed by field key (only when a custom column is shown). */
+  custom?: CustomFieldValues;
 };
 
 /**

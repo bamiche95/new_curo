@@ -36,6 +36,7 @@ import {
   reportJoins,
   reportLink,
   type AggregateFn,
+  type ReportExtraFields,
   type ReportField,
   type ReportFieldSet,
   type ReportFieldType,
@@ -309,7 +310,9 @@ function withCustomerJoin(
 
 /** The registry field behind a key, or `undefined` when the report cannot reach it. */
 function fieldOf(state: ReportFieldSet, key: string): ReportField | undefined {
-  return fieldInReport(state, key);
+  // The state carries this request's administrator-defined fields (see `ReportQueryState`);
+  // a bare `ReportFieldSet` has none, which is exactly what the tables' own uses want.
+  return fieldInReport(state, key, (state as { extras?: ReportExtraFields }).extras);
 }
 
 /**

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowUpRight, Building2, Files, Inbox, Layers3, Mail, Palette, ShieldCheck, UsersRound } from 'lucide-react';
+import { ArrowUpRight, Building2, Files, Inbox, Layers3, Mail, Palette, ShieldCheck, SlidersHorizontal, UsersRound } from 'lucide-react';
 
 import { Pill } from '@/components/badges';
 
@@ -9,6 +9,7 @@ const cardClasses = 'crm-panel flex h-full min-h-44 flex-col rounded-xl border p
 const AREA_ICONS = {
   Industries: Building2,
   'Customer statuses': Palette,
+  'Custom fields': SlidersHorizontal,
   'Quote types': Files,
   Users: UsersRound,
   'Customer access': ShieldCheck,

@@ -9,12 +9,14 @@ import { CommentsTab } from '@/components/customer-detail/comments-tab';
 import { ContactsTab } from '@/components/customer-detail/contacts-tab';
 import { DetailsTab } from '@/components/customer-detail/details-tab';
 import { DocumentsTab } from '@/components/customer-detail/documents-tab';
+import { EmailsTab } from '@/components/customer-detail/emails-tab';
 import { JobsTab } from '@/components/customer-detail/jobs-tab';
 import { QuotesTab } from '@/components/customer-detail/quotes-tab';
 import { CustomerTabs, tabKey } from '@/components/customer-detail/tabs';
 import { UpdatesTab } from '@/components/customer-detail/updates-tab';
 import { verifySession } from '@/lib/auth/dal';
 import { getCustomerCampaigns } from '@/lib/data/campaigns';
+import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
 import {
   getCustomer,
   getCustomerActivity,
@@ -33,6 +35,7 @@ import {
   getTransportCandidates,
   getTransportJobRequestOptions,
 } from '@/lib/data/job-requests';
+import { getCustomerEmails } from '@/lib/data/mail-links';
 import { formatNumber } from '@/lib/format';
 import { fromParam, returnLabel, withFrom } from '@/lib/return-to';
 
@@ -157,7 +160,12 @@ export default async function CustomerDetailPage({
   let content: ReactNode = null;
 
   if (tab === 'details') {
-    const [addresses, lookups] = await Promise.all([getCustomerAddresses(id), getLookupOptions()]);
+    const [addresses, lookups, customFields, customValues] = await Promise.all([
+      getCustomerAddresses(id),
+      getLookupOptions(),
+      getActiveCustomFields('customer'),
+      readCustomFieldValues('customer', id),
+    ]);
     content = (
       <DetailsTab
         customer={customer}
@@ -165,10 +173,20 @@ export default async function CustomerDetailPage({
         statuses={lookups.statuses}
         industries={lookups.industries}
         owners={lookups.owners}
+        customFields={customFields}
+        customValues={customValues}
       />
     );
   } else if (tab === 'contacts') {
     content = <ContactsTab customerId={id} contacts={await getCustomerContacts(id)} />;
+  } else if (tab === 'emails') {
+    content = (
+      <EmailsTab
+        customerId={id}
+        emails={await getCustomerEmails(id, { page: pageNumber(query.page) })}
+        from={from}
+      />
+    );
   } else if (tab === 'quotes') {
     content = (
       <QuotesTab customerId={id} quotes={await getCustomerQuotes(id)} isAdmin={user.isAdmin} />

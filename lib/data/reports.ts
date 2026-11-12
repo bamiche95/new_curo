@@ -14,12 +14,15 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { getCurrentUser, verifySession } from '@/lib/auth/dal';
 import { customerScopeOf } from '@/lib/customer-scope';
+import { listAllCustomFields } from '@/lib/data/custom-fields';
 import { getLookupOptions } from '@/lib/data/customers';
 import { getQuoteLookupOptions } from '@/lib/data/quotes';
 import type { PagedResult, SavedReportRow } from '@/lib/data/types';
 import { queryOne, queryRows, run } from '@/lib/db';
+import { customReportFields } from '@/lib/report-custom-fields';
 import {
   staticLookupOptions,
+  type ReportExtraFields,
   type ReportLookupKey,
   type ReportOption,
 } from '@/lib/report-fields';
@@ -99,10 +102,25 @@ function keyRows(
   });
 }
 
+/**
+ * The administrator-defined fields this request may report on.
+ *
+ * Read once per request (the definitions are memoised) and handed to `parseReportQuery`
+ * so a link carrying a `cf_` column, filter, group or sort keeps it through the parse,
+ * exactly like a registry column. The result is serialisable, so the builder receives
+ * the same descriptors the SQL generator used.
+ */
+export async function getReportCustomFields(): Promise<ReportExtraFields> {
+  return customReportFields(await listAllCustomFields());
+}
+
 /** One page of a report. */
 export async function runReport(state: ReportQueryState): Promise<ReportResult> {
   const user = await verifySession();
-  const safe = restrictReportState(state, user.isAdmin);
+  // The page that parsed the URL already resolved these; the export route may not have,
+  // so they are read here as well. `React.cache` makes the second read free.
+  const extras = state.extras ?? (await getReportCustomFields());
+  const safe = restrictReportState({ ...state, extras }, user.isAdmin, extras);
   const built = buildReport(safe, { isAdmin: user.isAdmin, scope: customerScopeOf(user) });
 
   const totalRow = await queryOne<{ total: number }>(built.totalSql, built.params);
@@ -135,7 +153,8 @@ export async function runReport(state: ReportQueryState): Promise<ReportResult> 
  */
 export async function runReportExport(state: ReportQueryState): Promise<ReportExport> {
   const user = await verifySession();
-  const safe = restrictReportState(state, user.isAdmin);
+  const extras = state.extras ?? (await getReportCustomFields());
+  const safe = restrictReportState({ ...state, extras }, user.isAdmin, extras);
   const built = buildReport(safe, { isAdmin: user.isAdmin, scope: customerScopeOf(user) });
 
   const [rows, countRow] = await Promise.all([

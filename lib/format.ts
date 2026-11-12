@@ -39,6 +39,25 @@ export function formatNumber(value: number): string {
   return numberFormatter.format(value);
 }
 
+/**
+ * A person's two name columns read as one — `Peter Iteka`, or just `Peter` when no surname has been
+ * written.
+ *
+ * `users.name` is stored from this on every save (`lib/data/users.ts`), so the screens that show a
+ * person in a single cell — a customer's owner, a quote's author, the assignment picklists — keep
+ * reading one column and can never disagree with the two halves. The email signature prints the
+ * same join (`lib/mail-signature.ts`), which is how `{{name}}` became "first last".
+ */
+export function fullName(
+  firstName: string | null | undefined,
+  lastName: string | null | undefined
+): string {
+  return [firstName, lastName]
+    .map((part) => String(part ?? '').trim())
+    .filter((part) => part !== '')
+    .join(' ');
+}
+
 /** DECIMAL columns arrive from mysql2 as strings; render them as money. */
 export function formatMoney(value: string | number | null | undefined, currency = 'GBP'): string {
   if (value === null || value === undefined || value === '') return '—';

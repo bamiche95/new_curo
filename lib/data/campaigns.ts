@@ -23,9 +23,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { verifySession } from '@/lib/auth/dal';
 import { isCampaignStatus, type CampaignStatus } from '@/lib/campaign-status';
 import { customerScopeOf } from '@/lib/customer-scope';
+import { listAllCustomFields } from '@/lib/data/custom-fields';
 import type { PagedResult } from '@/lib/data/types';
 import { loadEmailProviderSettings } from '@/lib/data/email-settings';
 import { queryOne, queryRows, run, runOn, withTransaction } from '@/lib/db';
+import { customReportFields } from '@/lib/report-custom-fields';
 import {
   parseReportQuery,
   restrictReportState,
@@ -640,8 +642,10 @@ export async function prepareCampaignAudience(campaignId: string): Promise<Audie
     if (!report) return { ok: false, error: 'This campaign lost the report it was built from.' };
 
     const settings = await loadEmailProviderSettings();
+    const extras = customReportFields(await listAllCustomFields());
     const state = parseReportQuery(Object.fromEntries(new URLSearchParams(report.query)), {
       isAdmin: true,
+      extras,
     });
     const audience = await selectAudience(state, { consentPolicy: settings.consentPolicy });
 

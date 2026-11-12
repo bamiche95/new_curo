@@ -15,15 +15,17 @@ import type { UserRow } from '@/lib/data/types';
  */
 export function UserEditDialog({ user, onClose }: { user: UserRow; onClose: () => void }) {
   const values: UserFormValues = {
-    name: user.name,
+    firstName: user.first_name ?? '',
+    lastName: user.last_name ?? '',
     email: user.email,
+    jobTitle: user.job_title ?? '',
     isAdmin: user.is_admin === 1,
   };
 
   return (
     <Dialog
       title={`Edit ${user.name}`}
-      description="The email address is what they sign in with; a temporary password is changed at their next sign-in."
+      description="The two name parts are what their email signature prints; the email address is what they sign in with, and a temporary password is changed at their next sign-in."
       onClose={onClose}
     >
       <UserForm mode="edit" userId={user.id} values={values} onSuccess={onClose} onCancel={onClose} />

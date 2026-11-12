@@ -27,6 +27,7 @@ import {
   messageUpsertSql,
 } from '@/lib/exchange/mail-mirror-sql';
 import type { MirroredMessage } from '@/lib/exchange/mail-sync';
+import { renderSignature } from '@/lib/mail-signature';
 
 
 /** Envelopes a page of the list holds. Small enough to read, large enough to skim. */
@@ -264,6 +265,45 @@ export async function listMirrorMailboxes(user: AuthUser): Promise<MirrorMailbox
     lastSyncStatus: row.last_sync_status,
     lastSyncError: row.last_sync_error,
   }));
+}
+
+/**
+ * The signature one mailbox's mail carries, with the sender's own details filled in.
+ *
+ * The stored block is a template (`lib/mail-signature`): the company logo, address and notice,
+ * with `{{name}}`, `{{job_title}}` and `{{email}}` standing where a person's lines go. `sender` is
+ * the account writing the message — the signed-in one, as the first name and surname its signature
+ * prints and the job title that sits under them — and `{{email}}` resolves to this
+ * mailbox's own address, because that is the `From:` the recipient will see and the address the
+ * `mailto:` beside it has to reach.
+ *
+ * Read on its own rather than as a column of `listMirrorMailboxes`, because the two are wanted at
+ * different moments: the mailbox list is part of every render of the mail screen, while a
+ * signature is only wanted when a compose window opens or when a send is checked. The column is
+ * `mediumtext` holding pictures, so carrying it through a list that is fetched twice per page
+ * would cost more than the folders do.
+ *
+ * Both readers must pass the same sender — the compose window and the send guard — and resolve
+ * from the same template, or an untouched window would look like a written one to
+ * `isSignatureOnly`.
+ */
+export async function mailboxSignature(
+  mailboxId: string,
+  sender: { firstName: string; lastName: string | null; jobTitle: string | null }
+): Promise<string | null> {
+  const row = await queryOne<{ email: string; signature_html: string | null }>(
+    'SELECT email, signature_html FROM exchange_mailboxes WHERE id = ? LIMIT 1',
+    [mailboxId]
+  );
+
+  if (!row?.signature_html?.trim()) return null;
+
+  return renderSignature(row.signature_html, {
+    firstName: sender.firstName,
+    lastName: sender.lastName,
+    jobTitle: sender.jobTitle,
+    email: row.email,
+  });
 }
 
 /**
@@ -639,6 +679,40 @@ export async function saveSentMessage(input: {
   }
 
   return found.id;
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Which customer a message belongs to
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * Records the customer and contact a message belongs to, when the application knows.
+ *
+ * The batch linker in `lib/exchange/mail-mirror-sql` guesses from the addresses, which is right
+ * almost always and is never wrong in a way anybody notices: a customer's Emails tab lists what
+ * appeared between them and us, whoever in the office pressed Send. An email sent *from a quote*
+ * knows more than that — the quote names the contact it is addressed to — so the send path records
+ * that answer here, and the guesser skips the row afterwards (`customer_id IS NULL`).
+ *
+ * `linked_by` is the person who pressed Send, not a foreign key the mail server knows anything
+ * about: it is what makes a message's presence on a customer's tab explainable six months later.
+ */
+export async function linkMailMessage(input: {
+  id: string;
+  customerId: string;
+  /** The quote's contact, when it has one. The customer alone is enough for the tab. */
+  contactId: string | null;
+  /** The user whose send produced this message. */
+  linkedBy: string;
+}): Promise<void> {
+  const now = new Date();
+
+  await run(
+    `UPDATE mail_messages
+        SET customer_id = ?, contact_id = ?, linked_by = ?, linked_at = ?, updated_at = ?
+      WHERE id = ?`,
+    [input.customerId, input.contactId, input.linkedBy, now, now, input.id]
+  );
 }
 
 /* ------------------------------------------------------------------------------------------

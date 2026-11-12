@@ -11,6 +11,8 @@ import {
   updateContact,
   type ContactInput,
 } from '@/lib/data/contacts';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
+import { readCustomFieldFormValues } from '@/lib/custom-fields';
 import type { ContactOption } from '@/lib/data/types';
 
 /** Shape of the create/edit form's result, consumed by `useActionState`. */
@@ -26,9 +28,21 @@ export type ContactFormState = {
 /** The form's field names, in the order the form renders them. */
 const CONTACT_FORM_FIELDS = ['customerId', 'firstName', 'lastName', 'email', 'phone'] as const;
 
-function readContactForm(formData: FormData): { values: Record<string, string>; input: ContactInput } {
+async function readContactForm(
+  formData: FormData
+): Promise<{ values: Record<string, string>; input: ContactInput }> {
   const values: Record<string, string> = {};
   for (const field of CONTACT_FORM_FIELDS) values[field] = String(formData.get(field) ?? '');
+
+  const customFields = await getActiveCustomFields('contact');
+  const customValues = readCustomFieldFormValues(customFields, formData);
+  for (const field of customFields) {
+    const name = `cf_${field.key}`;
+    values[name] =
+      field.type === 'multiselect'
+        ? formData.getAll(name).filter((entry): entry is string => typeof entry === 'string').join(',')
+        : String(formData.get(name) ?? '');
+  }
 
   return {
     values,
@@ -38,6 +52,7 @@ function readContactForm(formData: FormData): { values: Record<string, string>; 
       lastName: values.lastName,
       email: values.email,
       phone: values.phone,
+      customValues,
     },
   };
 }
@@ -61,7 +76,7 @@ export async function createContactAction(
   _previous: ContactFormState,
   formData: FormData
 ): Promise<ContactFormState> {
-  const { values, input } = readContactForm(formData);
+  const { values, input } = await readContactForm(formData);
   const result = await createContact(input);
 
   if (!result.ok) return { error: result.error, field: result.field, values };
@@ -80,7 +95,7 @@ export async function updateContactAction(
   const contactId = String(formData.get('contactId') ?? '');
   if (!contactId) return { error: 'Missing contact.' };
 
-  const { values, input } = readContactForm(formData);
+  const { values, input } = await readContactForm(formData);
   const result = await updateContact(contactId, input);
 
   if (!result.ok) return { error: result.error, field: result.field, values };

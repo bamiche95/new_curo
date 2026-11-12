@@ -12,6 +12,8 @@ import {
   type RawParams,
 } from '@/lib/customer-query';
 import { getLookupOptions, listCustomers } from '@/lib/data/customers';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
+import { customFieldColumns } from '@/lib/custom-fields';
 import { getDefaultView, listSavedViews } from '@/lib/data/saved-views';
 import { getCustomerScopeSummary, scopeEmptyStateHint } from '@/lib/data/scope-summary';
 
@@ -26,7 +28,13 @@ export default async function CustomersPage({
 }) {
   const params = (await searchParams) as RawParams;
 
-  let state = parseCustomerQuery(params);
+  // The custom columns this table offers; their keys are what `parse` accepts besides
+  // the registry's own, so a `cf:` filter or sort cannot arrive unvalidated.
+  const customColumns = customFieldColumns(await getActiveCustomFields('customer'));
+  let state = parseCustomerQuery(
+    params,
+    customColumns.map((column) => column.key)
+  );
 
   const views = await listSavedViews();
 
@@ -89,6 +97,7 @@ export default async function CustomersPage({
             statuses={lookups.statuses}
             industries={lookups.industries}
             owners={lookups.owners}
+            customColumns={customColumns}
             emptyStateHint={scopeEmptyStateHint(scopeSummary)}
           />
         </div>

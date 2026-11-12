@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { getCurrentUser } from '@/lib/auth/dal';
-import { deleteSavedReport, makeDefaultSavedReport, saveSavedReport } from '@/lib/data/reports';
+import { deleteSavedReport, getReportCustomFields, makeDefaultSavedReport, saveSavedReport } from '@/lib/data/reports';
 import { parseReportQuery, queryHref, type ReportQueryState } from '@/lib/report-query';
 
 export type ReportActionState = {
@@ -32,7 +32,9 @@ function formDataToParams(formData: FormData): Record<string, string[]> {
 async function stateFromForm(formData: FormData): Promise<ReportQueryState> {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
-  return parseReportQuery(formDataToParams(formData), { isAdmin: user.isAdmin });
+  // The hidden fields carry the report's own columns, custom ones included.
+  const extras = await getReportCustomFields();
+  return parseReportQuery(formDataToParams(formData), { isAdmin: user.isAdmin, extras });
 }
 
 export async function saveReportAction(

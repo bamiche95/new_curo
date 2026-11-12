@@ -6,6 +6,7 @@ import { CampaignForm } from '@/components/campaign-form';
 import { verifyAdminPage } from '@/lib/auth/dal';
 import { previewCampaignAudience } from '@/lib/data/campaigns';
 import { loadEmailProviderSettings } from '@/lib/data/email-settings';
+import { getReportCustomFields } from '@/lib/data/reports';
 import { formatNumber } from '@/lib/format';
 import { parseReportQuery, toSearchParams } from '@/lib/report-query';
 import { describeReport } from '@/lib/report-sql';
@@ -35,7 +36,8 @@ export default async function NewCampaignPage({
 }) {
   const user = await verifyAdminPage();
   const params = await searchParams;
-  const state = parseReportQuery(params, { isAdmin: user.isAdmin });
+  const extras = await getReportCustomFields();
+  const state = parseReportQuery(params, { isAdmin: user.isAdmin, extras });
   const settings = await loadEmailProviderSettings();
   const preview = await previewCampaignAudience(state, {
     consentPolicy: settings.consentPolicy,

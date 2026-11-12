@@ -97,9 +97,9 @@ export async function saveSavedView(input: {
   if (!name) throw new Error('A view name is required.');
   if (name.length > 100) throw new Error('View names are limited to 100 characters.');
 
-  const columns = JSON.stringify(input.state.cols);
+  const columns = JSON.stringify([...input.state.cols, ...(input.state.customCols ?? [])]);
   const filters = JSON.stringify({ values: input.state.filters, ranges: input.state.ranges });
-  const sort = JSON.stringify({ key: input.state.sort, dir: input.state.dir });
+  const sort = JSON.stringify({ key: input.state.customSort ?? input.state.sort, dir: input.state.dir });
 
   if (input.id) {
     const result = await run(

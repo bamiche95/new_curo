@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { MailboxManager } from '@/components/mailbox-manager';
+import { MailboxSignatureManager } from '@/components/mailbox-signature-manager';
 import { verifyAdminPage } from '@/lib/auth/dal';
 import { listMailboxes } from '@/lib/data/exchange-mailboxes';
 
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
  * work, and promising them here would be a promise the code does not keep.
  */
 export default async function MailboxesPage() {
-  await verifyAdminPage();
+  const actor = await verifyAdminPage();
   const mailboxes = await listMailboxes();
 
   return (
@@ -33,8 +34,9 @@ export default async function MailboxesPage() {
           The mailboxes the CRM reads over IMAP. An administrator saves the credentials here and
           the check proves the server, the password and the folders work;{' '}
           <code className="text-xs">npm run mail:sync</code> then mirrors the folders into the CRM,
-          which is what <Link href="/mail" className="underline">Mail</Link> shows. Nothing is sent
-          from here yet.
+          which is what <Link href="/mail" className="underline">Mail</Link> shows. Sending uses
+          the same settings, and what a message signs off with is written in the signatures
+          section below.
         </p>
         <p className="mt-2 text-sm">
           <Link href="/mail" className="crm-secondary-button inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition">
@@ -67,6 +69,21 @@ export default async function MailboxesPage() {
       </section>
 
       <MailboxManager mailboxes={mailboxes} />
+
+      <MailboxSignatureManager
+        previewSender={{
+          firstName: actor.firstName,
+          lastName: actor.lastName,
+          email: actor.email,
+          jobTitle: actor.jobTitle,
+        }}
+        mailboxes={mailboxes.map((mailbox) => ({
+          id: mailbox.id,
+          name: mailbox.name,
+          email: mailbox.email,
+          signatureHtml: mailbox.signatureHtml,
+        }))}
+      />
     </div>
   );
 }

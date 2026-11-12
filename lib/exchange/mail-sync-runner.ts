@@ -711,6 +711,16 @@ async function writeBatch(
   const rows = mirror.messageInsertRows({ mailboxId, folderId, messages, now });
   await db.query(mirror.messageUpsertSql(rows.length), mirror.messageUpsertParams(rows));
 
+  // The customer these messages belong to, worked out from the addresses while they are the only
+  // rows anybody is thinking about. It is one statement over the batch, it never overwrites a link
+  // the application already made, and it is why a customer's Emails tab fills itself as mail
+  // arrives instead of waiting for a backfill.
+  await db.query(mirror.linkMessagesSql(rows.length), [
+    now,
+    now,
+    ...rows.map((row) => storedIds.get(row.message.uid) ?? row.id),
+  ]);
+
   const attachments: ReturnType<typeof mirror.attachmentInsertRows> = [];
   for (const row of rows) {
     const message = row.message;

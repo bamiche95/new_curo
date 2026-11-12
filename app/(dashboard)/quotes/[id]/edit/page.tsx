@@ -4,6 +4,8 @@ import { notFound } from 'next/navigation';
 
 import { QuoteForm, type QuoteFormValues } from '@/components/quote-form';
 import { verifySession } from '@/lib/auth/dal';
+import { customFieldFormValues } from '@/lib/custom-fields';
+import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
 import { getQuoteCustomerContext, getQuoteForEdit, getQuoteTypeOptions } from '@/lib/data/quotes';
 import { fromParam, withFrom } from '@/lib/return-to';
 
@@ -42,6 +44,12 @@ export default async function EditQuotePage({
     getQuoteTypeOptions(),
     getQuoteCustomerContext(quote.customerId),
   ]);
+
+  const customFields = await getActiveCustomFields('quote');
+  const customValues = customFieldFormValues(
+    customFields,
+    await readCustomFieldValues('quote', quote.id)
+  );
 
   // A type switched off since the quote was raised is still offered here, so the form opens
   // on the columns the document actually printed rather than on the generic fallback.
@@ -106,6 +114,8 @@ export default async function EditQuotePage({
         types={types}
         owner={owner}
         values={values}
+        customFields={customFields}
+        customValues={customValues}
         from={from}
       />
     </div>

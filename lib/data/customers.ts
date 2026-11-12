@@ -17,6 +17,23 @@ import {
 } from '@/lib/customer-scope';
 import { removeCustomerDocumentFolder } from '@/lib/document-storage';
 import {
+  deleteCustomFieldValues,
+  customFieldFilterSql,
+  customFieldSortSql,
+  getActiveCustomFields,
+  readCustomFieldValues,
+  readCustomFieldValuesForMany,
+  writeCustomFieldValues,
+} from '@/lib/data/custom-fields';
+import {
+  customFieldColumnKey,
+  describeCustomFieldValue,
+  normaliseCustomFieldValues,
+  type CustomFieldDefinition,
+  type CustomFieldStoredValue,
+  type CustomFieldSubmission,
+} from '@/lib/custom-fields';
+import {
   editableColumn,
   type CellUpdateResult,
   type CustomerQueryState,
@@ -206,15 +223,29 @@ const LOOKUP_FILTER_SQL: Record<string, string> = {
 /** Translates the per-column filters into SQL. Values within one column are OR'd. */
 function buildCustomerWhere(
   state: CustomerQueryState,
-  scope: CustomerScope | null = null
+  scope: CustomerScope | null = null,
+  customFields: CustomFieldDefinition[] = []
 ): { where: string; params: SqlParam[] } {
   // Archived customers are invisible to the table (and to its total) until an
   // administrator restores them from /customers/archived.
   const clauses: string[] = ['cu.deleted_at IS NULL'];
   const params: SqlParam[] = [];
+  const customByColumn = new Map(customFields.map((field) => [customFieldColumnKey(field.key), field]));
 
   for (const [key, values] of Object.entries(state.filters)) {
     if (values.length === 0) continue;
+
+    // Administrator-defined columns: an EXISTS over the value table, so a filter never
+    // multiplies rows. Unknown keys (a field deleted since the URL was copied) are dropped.
+    if (key.startsWith('cf:')) {
+      const field = customByColumn.get(key);
+      if (!field) continue;
+      const filter = customFieldFilterSql({ field, recordIdSql: 'cu.id', values, range: {} });
+      if (!filter) continue;
+      clauses.push(filter.sql);
+      params.push(...filter.params);
+      continue;
+    }
 
     // Lookup columns match on ids; `none` (offered where an `emptyLabel` is set)
     // means the value is not set at all.
@@ -249,6 +280,16 @@ function buildCustomerWhere(
   }
 
   for (const [key, range] of Object.entries(state.ranges)) {
+    if (key.startsWith('cf:')) {
+      const field = customByColumn.get(key);
+      if (!field) continue;
+      const filter = customFieldFilterSql({ field, recordIdSql: 'cu.id', values: [], range });
+      if (!filter) continue;
+      clauses.push(filter.sql);
+      params.push(...filter.params);
+      continue;
+    }
+
     const numericSql = NUMERIC_FILTER_SQL[key];
     if (!numericSql) continue;
     if (range.min !== undefined) {
@@ -274,8 +315,9 @@ function buildCustomerWhere(
 /** The flexible customer table query: multi-value filters, sorting and paging. */
 export async function listCustomers(state: CustomerQueryState): Promise<PagedResult<CustomerTableRow>> {
   const user = await verifySession();
+  const customFields = await getActiveCustomFields('customer');
 
-  const { where, params } = buildCustomerWhere(state, customerScopeOf(user));
+  const { where, params } = buildCustomerWhere(state, customerScopeOf(user), customFields);
 
   const totalRow = await queryOne<{ total: number }>(
     `SELECT COUNT(*) AS total FROM customers cu ${where}`,
@@ -285,7 +327,16 @@ export async function listCustomers(state: CustomerQueryState): Promise<PagedRes
   const pageCount = Math.max(1, Math.ceil(total / state.size));
   const page = Math.min(Math.max(1, state.page), pageCount);
 
-  const orderBy = SORT_SQL[state.sort] ?? SORT_SQL.name;
+  let orderBy = SORT_SQL[state.sort] ?? SORT_SQL.name;
+  const sortParams: SqlParam[] = [];
+  const customSortField = state.customSort
+    ? customFields.find((field) => customFieldColumnKey(field.key) === state.customSort)
+    : undefined;
+  if (customSortField) {
+    const sort = customFieldSortSql(customSortField, 'cu.id');
+    orderBy = sort.sql;
+    sortParams.push(...sort.params);
+  }
   const direction = state.dir === 'desc' ? 'DESC' : 'ASC';
 
   const rows = await queryRows<CustomerTableRow>(
@@ -316,8 +367,14 @@ export async function listCustomers(state: CustomerQueryState): Promise<PagedRes
      ${where}
       ORDER BY ${orderBy} ${direction}, cu.name ASC
       LIMIT ? OFFSET ?`,
-    [...params, state.size, (page - 1) * state.size]
+    [...params, ...sortParams, state.size, (page - 1) * state.size]
   );
+
+  // One batched read for the custom columns on screen, and only then.
+  if (rows.length > 0 && (state.customCols ?? []).length > 0) {
+    const values = await readCustomFieldValuesForMany('customer', rows.map((row) => row.id));
+    for (const row of rows) row.custom = values.get(row.id) ?? {};
+  }
 
   return { rows, total, page, pageCount };
 }
@@ -902,6 +959,24 @@ export async function purgeCustomers(
       if (rows.length === 0) return { ok: true as const, purged: 0 };
 
       const doomed = rows.map((row) => row.id);
+
+      // Custom values are polymorphic (`entity_id`), so the cascades from `customers`
+      // cannot reach them: the contacts and quotes this purge also removes have to be
+      // collected first, and their value rows deleted in this same transaction.
+      const contactIds = await queryRowsOn<{ id: string }>(
+        connection,
+        `SELECT id FROM contacts WHERE customer_id IN (${placeholders(doomed)})`,
+        doomed
+      );
+      const quoteIds = await queryRowsOn<{ id: string }>(
+        connection,
+        `SELECT id FROM quotes WHERE customer_id IN (${placeholders(doomed)})`,
+        doomed
+      );
+      await deleteCustomFieldValues(connection, 'customer', doomed);
+      await deleteCustomFieldValues(connection, 'contact', contactIds.map((row) => row.id));
+      await deleteCustomFieldValues(connection, 'quote', quoteIds.map((row) => row.id));
+
       await logDeletion(connection, rows, 'PURGED', actor);
       await runOn(
         connection,
@@ -982,6 +1057,8 @@ export type CustomerInput = {
   county: string;
   postcode: string;
   country: string;
+  /** The submitted `cf_*` inputs, keyed by field key. Re-validated in the data layer. */
+  customValues: CustomFieldSubmission;
 };
 
 export type CustomerWriteResult = { ok: true; id: string } | { ok: false; error: string; field?: string };
@@ -1040,7 +1117,19 @@ function validateField(key: string, label: string, value: string, required = fal
 async function validateCustomerInput(
   input: CustomerInput
 ): Promise<{ ok: true; value: NormalisedCustomer } | { ok: false; error: string; field?: string }> {
-  const checks: { key: string; label: string; required?: boolean }[] = [
+  type TextFieldKey =
+    | 'name'
+    | 'email'
+    | 'phone'
+    | 'address'
+    | 'address_line2'
+    | 'town'
+    | 'city'
+    | 'county'
+    | 'postcode'
+    | 'country';
+
+  const checks: { key: TextFieldKey; label: string; required?: boolean }[] = [
     { key: 'name', label: 'Account', required: true },
     { key: 'email', label: 'Email' },
     { key: 'phone', label: 'Phone' },
@@ -1054,7 +1143,7 @@ async function validateCustomerInput(
   ];
 
   for (const check of checks) {
-    const error = validateField(check.key, check.label, input[check.key as keyof CustomerInput], check.required);
+    const error = validateField(check.key, check.label, input[check.key], check.required);
     if (error) return { ok: false, error, field: check.key };
   }
 
@@ -1120,6 +1209,19 @@ async function validateCustomerInput(
   };
 }
 
+/** What a customer save needs from the custom-field layer, or the first rejection. */
+async function resolveCustomerCustomValues(
+  input: CustomerInput
+): Promise<
+  | { ok: true; fields: CustomFieldDefinition[]; values: Record<string, CustomFieldStoredValue> }
+  | { ok: false; error: string; field?: string }
+> {
+  const fields = await getActiveCustomFields('customer');
+  const checked = normaliseCustomFieldValues(fields, input.customValues ?? {});
+  if (!checked.ok) return { ok: false, error: checked.error, field: checked.field };
+  return { ok: true, fields, values: checked.value };
+}
+
 /** The next free account number, following the legacy convention ('015071' → '015072'). */
 export async function nextAccountNumber(): Promise<string> {
   const row = await queryOne<{ max: number | null }>(
@@ -1161,6 +1263,9 @@ export async function createCustomerRecord(
   const validated = await validateCustomerInput(input);
   if (!validated.ok) return validated;
   const value = validated.value;
+
+  const custom = await resolveCustomerCustomValues(input);
+  if (!custom.ok) return custom;
 
   // Allocated before the transaction: a clash (two creates at the same moment) is
   // caught by the unique index and reported below.
@@ -1207,6 +1312,8 @@ export async function createCustomerRecord(
           ]
         );
       }
+
+      await writeCustomFieldValues(connection, 'customer', customerId, custom.fields, custom.values, actor.id);
 
       await runOn(
         connection,
@@ -1355,6 +1462,12 @@ export async function updateCustomer(id: string, input: CustomerInput): Promise<
   if (!validated.ok) return validated;
   const value = validated.value;
 
+  const custom = await resolveCustomerCustomValues(input);
+  if (!custom.ok) return custom;
+  // Read before the save so the trail can say what changed, in the same words the record
+  // card shows (an option's name, Yes/No, a formatted date).
+  const previousCustom = custom.fields.length > 0 ? await readCustomFieldValues('customer', id) : {};
+
   try {
     return await withTransaction(async (connection) => {
       const current = await queryOneOn<CurrentCustomerRow>(
@@ -1470,6 +1583,25 @@ export async function updateCustomer(id: string, input: CustomerInput): Promise<
         },
       });
 
+      await writeCustomFieldValues(connection, 'customer', id, custom.fields, custom.values, actor.id);
+
+      for (const field of custom.fields) {
+        const before = describeCustomFieldValue(field, previousCustom[field.key]);
+        const after = describeCustomFieldValue(field, custom.values[field.key]);
+        if (before === after) continue;
+
+        await logCellChange(connection, {
+          customerId: id,
+          actorId: actor.id,
+          action: 'CUSTOM_FIELD_CHANGED',
+          entityType: 'CUSTOMER',
+          entityId: id,
+          fieldName: `cf_${field.key}`,
+          previous: before === '' ? null : before,
+          next: after === '' ? null : after,
+        });
+      }
+
       return { ok: true as const, id };
     });
   } catch (error) {
@@ -1499,6 +1631,7 @@ const TRAIL_VISIBLE =
  */
 export async function getCustomerTabCounts(customerId: string): Promise<{
   contacts: number;
+  emails: number;
   quotes: number;
   updates: number;
   campaigns: number;
@@ -1509,6 +1642,7 @@ export async function getCustomerTabCounts(customerId: string): Promise<{
 
   const row = await queryOne<{
     contacts: number;
+    emails: number;
     quotes: number;
     updates: number;
     campaigns: number;
@@ -1516,6 +1650,8 @@ export async function getCustomerTabCounts(customerId: string): Promise<{
     documents: number;
   }>(
     `SELECT (SELECT COUNT(*) FROM contacts t WHERE t.customer_id = ?) AS contacts,
+            (SELECT COUNT(*) FROM mail_messages mm
+              WHERE mm.customer_id = ? AND mm.deleted_at IS NULL) AS emails,
             (SELECT COUNT(*) FROM quotes q WHERE q.customer_id = ? AND q.delete_requested_at IS NULL) AS quotes,
             (SELECT COUNT(*) FROM customer_activity ca
               WHERE ca.customer_id = ? AND ${TRAIL_VISIBLE}) AS updates,
@@ -1524,11 +1660,12 @@ export async function getCustomerTabCounts(customerId: string): Promise<{
               WHERE r.customer_id = ? AND ec.status IN ('sending', 'sent')) AS campaigns,
             (SELECT COUNT(*) FROM communications c WHERE c.customer_id = ?) AS comments,
             (SELECT COUNT(*) FROM documents d WHERE d.customer_id = ? AND d.delete_requested_at IS NULL) AS documents`,
-    [customerId, customerId, customerId, customerId, customerId, customerId]
+    [customerId, customerId, customerId, customerId, customerId, customerId, customerId]
   );
 
   return {
     contacts: Number(row?.contacts ?? 0),
+    emails: Number(row?.emails ?? 0),
     quotes: Number(row?.quotes ?? 0),
     updates: Number(row?.updates ?? 0),
     campaigns: Number(row?.campaigns ?? 0),

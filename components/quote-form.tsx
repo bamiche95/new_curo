@@ -4,8 +4,10 @@ import Link from 'next/link';
 import { useActionState, useState } from 'react';
 
 import { CustomerPicker } from '@/components/customer-picker';
+import { CustomFieldInputs } from '@/components/custom-fields/custom-field-inputs';
 import { QuoteLinesEditor } from '@/components/quote-lines-editor';
 import { QUOTE_STATUSES } from '@/lib/quote-query';
+import type { CustomFieldDefinition } from '@/lib/custom-fields';
 import {
   FALLBACK_QUOTE_LAYOUT,
   quoteGreeting,
@@ -111,6 +113,8 @@ export function QuoteForm({
   quoteId,
   quoteNo,
   values,
+  customFields = [],
+  customValues,
   from = '',
 }: {
   /** The customer from `?customer=<id>`, or null when the form opens empty. */
@@ -134,6 +138,10 @@ export function QuoteForm({
   quoteNo?: string | null;
   /** The stored values; only the edit screen passes them. */
   values?: QuoteFormValues;
+  /** The administrator-defined quote fields. */
+  customFields?: CustomFieldDefinition[];
+  /** Their opening values, keyed by field key (edit), or undefined to use the defaults. */
+  customValues?: Record<string, string | string[]>;
   /**
    * The quotes table this quote was opened from. It opens on the quote and is posted
    * back, so Cancel and the save redirect both keep the way back (see `lib/return-to.ts`).
@@ -536,6 +544,8 @@ export function QuoteForm({
           />
         </div>
       </section>
+
+      <CustomFieldInputs fields={customFields} values={customValues} invalidField={state.field} />
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Link

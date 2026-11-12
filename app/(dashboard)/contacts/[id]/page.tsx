@@ -4,8 +4,12 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
 import { Pill } from '@/components/badges';
+import { CustomFieldValues } from '@/components/custom-fields/custom-field-values';
+import { MailExchangeList } from '@/components/mail/mail-exchange-list';
 import { getContact } from '@/lib/data/contacts';
 import { getContactCampaigns } from '@/lib/data/campaigns';
+import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
+import { getContactEmails } from '@/lib/data/mail-links';
 import { formatDate } from '@/lib/format';
 import { contactName } from '@/lib/mentions';
 import { fromParam, returnLabel, withFrom } from '@/lib/return-to';
@@ -111,6 +115,12 @@ export default async function ContactDetailPage({
   // row, not their customer's: a shared `info@` address belongs to one of them, and the
   // campaign was sent once, to that address.
   const campaigns = await getContactCampaigns(id);
+  // The mail this contact's address has appeared in, on either side — the `contact_id` link the
+  // sync records is one contact per message, so the address is what makes a colleague's copy
+  // visible here too (`getContactEmails`).
+  const emails = await getContactEmails(id);
+  const customFields = await getActiveCustomFields('contact');
+  const customValues = await readCustomFieldValues('contact', contact.id);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -177,6 +187,15 @@ export default async function ContactDetailPage({
             <Field label="Phone">{contact.phone ?? '—'}</Field>
             <Field label="Vtiger #">{contact.vtiger === null ? '—' : String(contact.vtiger)}</Field>
           </dl>
+
+          {customFields.length > 0 ? (
+            <div className="mt-5 border-t border-zinc-100 pt-4 dark:border-zinc-900">
+              <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Additional details</h3>
+              <div className="mt-3">
+                <CustomFieldValues fields={customFields} values={customValues} />
+              </div>
+            </div>
+          ) : null}
         </section>
 
         {/* Attached customer */}
@@ -211,6 +230,33 @@ export default async function ContactDetailPage({
           </Link>
         </section>
       </div>
+
+      {/* Mail exchanged with this contact */}
+      <section className={`${cardClass} overflow-hidden`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-6 py-4 dark:border-zinc-900">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+            Emails{' '}
+            {emails.length > 0 ? (
+              <span className="font-normal text-zinc-500 dark:text-zinc-400">({emails.length})</span>
+            ) : null}
+          </h2>
+          <Link
+            href={withFrom(`/customers/${contact.customer_id}?tab=emails`, from)}
+            className="text-xs font-medium text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-50"
+          >
+            All mail with {contact.customer_name}
+          </Link>
+        </div>
+
+        {emails.length === 0 ? (
+          <p className="px-6 py-4 text-sm text-zinc-500 dark:text-zinc-400">
+            Nothing has been mirrored with this contact yet, and nothing has been emailed to them
+            from here.
+          </p>
+        ) : (
+          <MailExchangeList rows={emails} />
+        )}
+      </section>
 
       {/* Marketing email this contact has received */}
       <section className={`${cardClass} p-6`}>

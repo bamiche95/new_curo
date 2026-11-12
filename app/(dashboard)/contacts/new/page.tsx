@@ -3,7 +3,9 @@ import Link from 'next/link';
 
 import { ContactForm, type ContactFormValues } from '@/components/contact-form';
 import { verifySession } from '@/lib/auth/dal';
+import { customFieldInitialFormValues } from '@/lib/custom-fields';
 import { getCustomerOption } from '@/lib/data/contacts';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
 
 export const metadata: Metadata = {
   title: 'New contact',
@@ -37,6 +39,7 @@ export default async function NewContactPage({
   const query = await searchParams;
   const customerId = firstValue(query.customer);
   const customer = customerId ? await getCustomerOption(customerId) : null;
+  const customFields = await getActiveCustomFields('contact');
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -52,7 +55,13 @@ export default async function NewContactPage({
         </p>
       </div>
 
-      <ContactForm mode="create" values={EMPTY_CONTACT} customer={customer} />
+      <ContactForm
+        mode="create"
+        values={EMPTY_CONTACT}
+        customer={customer}
+        customFields={customFields}
+        customValues={customFieldInitialFormValues(customFields)}
+      />
     </div>
   );
 }

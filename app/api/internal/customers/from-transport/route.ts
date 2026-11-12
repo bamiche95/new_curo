@@ -177,6 +177,9 @@ export async function POST(request: Request) {
         county: '',
         postcode: incoming?.postcode ?? '',
         country: incoming?.country ?? '',
+        // The transport bridge knows nothing about administrator-defined fields; the
+        // record is created with none, exactly as if the form had left them all blank.
+        customValues: {},
       },
       { id: actor.id, name: 'Transport bridge' }
     );

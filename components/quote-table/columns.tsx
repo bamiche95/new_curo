@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 
 import { Pill, QuoteNoBadge } from '@/components/badges';
 import type { ListTableFeatureSet } from '@/components/table/table-config';
+import { describeCustomFieldValue, type CustomFieldColumn } from '@/lib/custom-fields';
 import type { QuoteTableRow } from '@/lib/data/types';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { QUOTE_COLUMNS, QUOTE_STATUSES, QUOTE_TONES, type QuoteColumnKey } from '@/lib/quote-query';
@@ -98,12 +99,27 @@ const ACCESSORS: Record<QuoteColumnKey, keyof QuoteTableRow> = {
  * string, which keeps the reference stable for TanStack Table v9.
  */
 export function createQuoteColumns(
-  listHref: string
+  listHref: string,
+  customColumns: CustomFieldColumn[] = []
 ): ColumnDef<ListTableFeatureSet, QuoteTableRow>[] {
-  return QUOTE_COLUMNS.map((column) => ({
+  const base: ColumnDef<ListTableFeatureSet, QuoteTableRow>[] = QUOTE_COLUMNS.map((column) => ({
     id: column.key,
     accessorFn: (row: QuoteTableRow) => row[ACCESSORS[column.key]],
     header: column.label,
     cell: (context) => CELLS[column.key](context.row.original, listHref),
   }));
+
+  // Administrator-defined columns, read-only like the rest of this table.
+  const custom: ColumnDef<ListTableFeatureSet, QuoteTableRow>[] = customColumns.map((column) => ({
+    id: column.key,
+    accessorFn: (row: QuoteTableRow) =>
+      describeCustomFieldValue(column.field, row.custom?.[column.field.key]),
+    header: column.label,
+    cell: (context) => {
+      const text = describeCustomFieldValue(column.field, context.row.original.custom?.[column.field.key]);
+      return text === '' ? MUTED : text;
+    },
+  }));
+
+  return [...base, ...custom];
 }

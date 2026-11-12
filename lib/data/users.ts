@@ -21,16 +21,31 @@ import { verifySession } from '@/lib/auth/dal';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
 import { queryOne, queryOneOn, queryRows, run, runOn, withTransaction } from '@/lib/db';
 import type { UserRow } from '@/lib/data/types';
+import { fullName } from '@/lib/format';
 
 const ADMIN_ONLY_ERROR = 'Only administrators can do that.';
-const NAME_MAX_LENGTH = 255;
+/** Each name part is `varchar(80)` (`scripts/sql/020_user_names.sql`). */
+const NAME_PART_MAX_LENGTH = 80;
 const EMAIL_MAX_LENGTH = 255;
+/** Matches `varchar(120)` in `scripts/sql/019_user_job_title.sql`. */
+const JOB_TITLE_MAX_LENGTH = 120;
 /** The same shape `login.ts` accepts, so an account can always sign in. */
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type UserInput = {
-  name: string;
+  /** Required: a person's name line has to start somewhere. */
+  firstName: string;
+  /**
+   * Optional. Somebody with one name is still an account that can sign in and send; their signature
+   * prints the first name alone rather than a trailing space.
+   */
+  lastName: string;
   email: string;
+  /**
+   * What their email signature says under their name. Blank is stored as NULL — "nothing written
+   * yet" — and the signature leaves that line out entirely (`lib/mail-signature`).
+   */
+  jobTitle: string;
   isAdmin: boolean;
   /** Blank keeps the current password on edit, and leaves a new account unable to sign in. */
   password: string;
@@ -56,7 +71,10 @@ export type UserDeleteResult =
 const USER_SELECT = `
         u.id,
         u.name,
+        u.first_name,
+        u.last_name,
         u.email,
+        u.job_title,
         u.is_admin,
         u.must_change_password,
         (u.password_hash IS NOT NULL) AS has_password,
@@ -81,17 +99,46 @@ export async function listUsers(): Promise<UserRow[]> {
  * Shape checks shared by create and edit. The email is stored lower case because
  * `authenticateWithCredentials()` lower-cases what it is given before it looks an
  * account up, so "Adam@…" and "adam@…" have to be the same account.
+ *
+ * The name arrives in two parts and leaves as three values: the parts, and the `name` column
+ * composed from them (`fullName()`), because every other screen — a customer's owner, a quote's
+ * author, the assignment picklists — reads that one column. A first name is required and a surname
+ * is not: an account with one name can still sign in and send, and its signature prints the first
+ * name alone rather than a trailing space.
+ *
+ * The job title is the one optional field that has nothing to do with the person's identity: an
+ * account with a name and an address can sign in and send, and its signature simply leaves the
+ * title line out until somebody writes one. It is trimmed and capped rather than rejected for
+ * length, because it is a label under a name, not an identity.
  */
 function readUserFields(input: {
-  name?: string;
+  firstName?: string;
+  lastName?: string;
   email?: string;
-}): { ok: true; name: string; email: string } | { ok: false; error: string; field: string } {
-  const name = String(input?.name ?? '').trim();
+  jobTitle?: string;
+}):
+  | { ok: true; firstName: string; lastName: string; name: string; email: string; jobTitle: string }
+  | { ok: false; error: string; field: string } {
+  const firstName = String(input?.firstName ?? '').trim();
+  const lastName = String(input?.lastName ?? '').trim();
+  const name = fullName(firstName, lastName);
   const email = String(input?.email ?? '').trim().toLowerCase();
+  const jobTitle = String(input?.jobTitle ?? '').trim();
 
-  if (name === '') return { ok: false, error: 'Give the user a name.', field: 'name' };
-  if (name.length > NAME_MAX_LENGTH) {
-    return { ok: false, error: `Names are at most ${NAME_MAX_LENGTH} characters.`, field: 'name' };
+  if (firstName === '') return { ok: false, error: 'Give the user a first name.', field: 'firstName' };
+  if (firstName.length > NAME_PART_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `First names are at most ${NAME_PART_MAX_LENGTH} characters.`,
+      field: 'firstName',
+    };
+  }
+  if (lastName.length > NAME_PART_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Last names are at most ${NAME_PART_MAX_LENGTH} characters.`,
+      field: 'lastName',
+    };
   }
   if (email === '') return { ok: false, error: 'Give the user an email address.', field: 'email' };
   if (email.length > EMAIL_MAX_LENGTH) {
@@ -100,8 +147,15 @@ function readUserFields(input: {
   if (!EMAIL_PATTERN.test(email)) {
     return { ok: false, error: `"${email}" is not a valid email address.`, field: 'email' };
   }
+  if (jobTitle.length > JOB_TITLE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Job titles are at most ${JOB_TITLE_MAX_LENGTH} characters.`,
+      field: 'jobTitle',
+    };
+  }
 
-  return { ok: true, name, email };
+  return { ok: true, firstName, lastName, name, email, jobTitle };
 }
 
 /** The email column is UNIQUE, so a clash has to read as a form error, not a crash. */
@@ -157,12 +211,16 @@ export async function createUser(input: UserInput): Promise<UserWriteResult> {
 
   try {
     await run(
-      `INSERT INTO users (id, name, email, password_hash, must_change_password, is_admin, password_changed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (id, name, first_name, last_name, email, job_title, password_hash,
+                          must_change_password, is_admin, password_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         fields.name,
+        fields.firstName,
+        fields.lastName || null,
         fields.email,
+        fields.jobTitle || null,
         password.hash,
         password.hash ? 1 : 0,
         input?.isAdmin ? 1 : 0,
@@ -210,7 +268,10 @@ export async function updateUser(id: string, input: UserInput): Promise<UserWrit
       await run(
         `UPDATE users
             SET name = ?,
+                first_name = ?,
+                last_name = ?,
                 email = ?,
+                job_title = ?,
                 is_admin = ?,
                 password_hash = ?,
                 must_change_password = 1,
@@ -219,15 +280,32 @@ export async function updateUser(id: string, input: UserInput): Promise<UserWrit
                 failed_attempts = 0,
                 locked_until = NULL
           WHERE id = ?`,
-        [fields.name, fields.email, input?.isAdmin ? 1 : 0, password.hash, id]
+        [
+          fields.name,
+          fields.firstName,
+          fields.lastName || null,
+          fields.email,
+          fields.jobTitle || null,
+          input?.isAdmin ? 1 : 0,
+          password.hash,
+          id,
+        ]
       );
     } else {
-      await run('UPDATE users SET name = ?, email = ?, is_admin = ? WHERE id = ?', [
-        fields.name,
-        fields.email,
-        input?.isAdmin ? 1 : 0,
-        id,
-      ]);
+      await run(
+        `UPDATE users
+            SET name = ?, first_name = ?, last_name = ?, email = ?, job_title = ?, is_admin = ?
+          WHERE id = ?`,
+        [
+          fields.name,
+          fields.firstName,
+          fields.lastName || null,
+          fields.email,
+          fields.jobTitle || null,
+          input?.isAdmin ? 1 : 0,
+          id,
+        ]
+      );
     }
   } catch (error) {
     if (isDuplicateEntry(error)) {

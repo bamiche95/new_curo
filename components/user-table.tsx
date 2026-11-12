@@ -67,7 +67,13 @@ export function UserTable({ rows, currentUserId }: { rows: UserRow[]; currentUse
           <thead className="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
             <tr className="border-b border-zinc-200 dark:border-zinc-800">
               <th scope="col" className={headClasses}>
-                Name
+                First name
+              </th>
+              <th scope="col" className={headClasses}>
+                Last name
+              </th>
+              <th scope="col" className={headClasses}>
+                Job title
               </th>
               <th scope="col" className={headClasses}>
                 Email
@@ -93,11 +99,38 @@ export function UserTable({ rows, currentUserId }: { rows: UserRow[]; currentUse
 
               return (
                 <tr key={row.id} className="align-middle">
-                  <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-50">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {row.name}
+                  <td className="px-4 py-3 text-zinc-900 dark:text-zinc-50">
+                    <div className="flex flex-wrap items-center gap-2 font-medium">
+                      {row.first_name || (
+                        <span className="text-xs font-normal text-zinc-500 dark:text-zinc-400">
+                          Not split — open Edit
+                        </span>
+                      )}
                       {isSelf ? <Pill>You</Pill> : null}
                     </div>
+                  </td>
+                  <td className="px-4 py-3 text-zinc-900 dark:text-zinc-50">
+                    {row.last_name || (
+                      <span
+                        className="text-xs text-zinc-500 dark:text-zinc-400"
+                        title="Their signature prints the first name alone."
+                      >
+                        No surname
+                      </span>
+                    )}
+                  </td>
+                  {/* What their signature prints under their name. Shown for every account, not
+                      just the ones that have one: a title nobody has filled in is the difference
+                      between "the signature is broken" and "nobody has written it yet". */}
+                  <td className={cellClasses}>
+                    {row.job_title ?? (
+                      <span
+                        className="text-xs text-zinc-500 dark:text-zinc-400"
+                        title="Their signature leaves this line out."
+                      >
+                        No job title
+                      </span>
+                    )}
                   </td>
                   <td className={cellClasses}>{row.email}</td>
                   <td className={cellClasses}>

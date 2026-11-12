@@ -4,6 +4,8 @@ import { notFound } from 'next/navigation';
 
 import { CustomerForm, type CustomerFormValues } from '@/components/customer-form';
 import { verifySession } from '@/lib/auth/dal';
+import { customFieldFormValues } from '@/lib/custom-fields';
+import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
 import { getCustomer, getLookupOptions } from '@/lib/data/customers';
 import { fromParam, withFrom } from '@/lib/return-to';
 
@@ -56,6 +58,11 @@ export default async function EditCustomerPage({
 
   await verifySession();
   const { statuses, industries, owners } = await getLookupOptions();
+  const customFields = await getActiveCustomFields('customer');
+  const customValues = customFieldFormValues(
+    customFields,
+    await readCustomFieldValues('customer', customer.id)
+  );
 
   const values: CustomerFormValues = {
     name: customer.name,
@@ -113,6 +120,8 @@ export default async function EditCustomerPage({
         statuses={statuses}
         industries={industries}
         owners={owners}
+        customFields={customFields}
+        customValues={customValues}
         from={from}
       />
     </div>

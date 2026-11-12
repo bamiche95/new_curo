@@ -22,9 +22,11 @@ import {
   type ContactQueryState,
 } from '@/lib/contact-query';
 import { deleteContactsAction } from '@/lib/contact-actions';
+import type { CustomFieldColumn, CustomFieldColumnOption } from '@/lib/custom-fields';
 import type { ContactTableRow } from '@/lib/data/types';
 import { formatNumber } from '@/lib/format';
 import { contactName } from '@/lib/mentions';
+import type { BaseColumnDef } from '@/lib/table-query';
 
 const buttonClasses =
   'crm-secondary-button inline-flex items-center justify-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40';
@@ -42,12 +44,17 @@ type Props = {
   page: number;
   pageCount: number;
   state: ContactQueryState;
+  /** The administrator-defined columns this table offers, in configured order. */
+  customColumns?: CustomFieldColumn[];
   /**
    * Shown under the empty state when the reader's customer scope is narrowed, because a
    * contact list cut short by access looks exactly like a contact list with no matches.
    */
   emptyStateHint?: string;
 };
+
+/** One column's header/filter metadata, built-in or administrator-defined. */
+type ColumnLike = BaseColumnDef<string> & { options?: CustomFieldColumnOption[] };
 
 /**
  * The flexible contacts table — the customers table's twin.
@@ -56,7 +63,15 @@ type Props = {
  * filtering, sorting and paging all happen server-side in MySQL and are driven
  * entirely by the URL, so every view is shareable and survives a refresh.
  */
-export function ContactsTable({ rows, total, page, pageCount, state, emptyStateHint }: Props) {
+export function ContactsTable({
+  rows,
+  total,
+  page,
+  pageCount,
+  state,
+  customColumns = [],
+  emptyStateHint,
+}: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [openColumns, setOpenColumns] = useState(false);
@@ -76,13 +91,54 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
   });
   const rowSelection = selection.signature === rowSignature ? selection.ids : NO_SELECTION;
 
+  const customByKey = useMemo(
+    () => new Map(customColumns.map((column) => [column.key, column])),
+    [customColumns]
+  );
+  const visibleCustom = state.customCols ?? [];
+
   const visibility = useMemo(
     () =>
-      Object.fromEntries(
-        CONTACT_COLUMNS.map((column) => [column.key, state.cols.includes(column.key)])
-      ) as Record<string, boolean>,
-    [state.cols]
+      Object.fromEntries([
+        ...CONTACT_COLUMNS.map((column) => [column.key, state.cols.includes(column.key)]),
+        ...customColumns.map((column) => [column.key, (state.customCols ?? []).includes(column.key)]),
+      ]) as Record<string, boolean>,
+    [state.cols, state.customCols, customColumns]
   );
+
+  const pickerColumns = useMemo<BaseColumnDef<string>[]>(
+    () => [
+      ...CONTACT_COLUMNS.map((column) => ({ ...column })),
+      ...customColumns.map((column) => ({
+        key: column.key,
+        label: column.label,
+        filter: column.filter,
+        defaultVisible: false,
+        sortable: true,
+        emptyLabel: column.emptyLabel,
+      })),
+    ],
+    [customColumns]
+  );
+
+  const definitionFor = (key: string): ColumnLike => {
+    const custom = customByKey.get(key);
+    if (custom) {
+      return {
+        key: custom.key,
+        label: custom.label,
+        filter: custom.filter,
+        defaultVisible: false,
+        sortable: true,
+        emptyLabel: custom.emptyLabel,
+        options: custom.options,
+      };
+    }
+    return columnDef(key as ContactColumnKey);
+  };
+
+  const visibleCount = state.cols.length + visibleCustom.length;
+  const columnCount = CONTACT_COLUMNS.length + customColumns.length;
 
   /**
    * Every row hands this table's own URL to the record it opens as `from=`, so that
@@ -91,7 +147,10 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
    * reference, and a string is a stable memo dependency.
    */
   const listHref = listReturnHref(state);
-  const columns = useMemo(() => createContactColumns(listHref), [listHref]);
+  const columns = useMemo(
+    () => createContactColumns(listHref, customColumns),
+    [listHref, customColumns]
+  );
 
   /** Every change re-runs the server query; the URL remains the source of truth. */
   const apply = (patch: Partial<ContactQueryState>) => {
@@ -167,20 +226,35 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
               aria-expanded={openColumns}
               onClick={() => setOpenColumns((open) => !open)}
             >
-              Columns ({state.cols.length}/{CONTACT_COLUMNS.length})
+              Columns ({visibleCount}/{columnCount})
             </button>
             {openColumns ? (
               <div className="absolute right-0 z-40 mt-1 w-56 rounded-lg border border-zinc-200 bg-white p-3 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
                 <ColumnPicker
-                  columns={CONTACT_COLUMNS}
+                  columns={pickerColumns}
                   visible={visibility}
                   onToggle={(key, next) => {
+                    if (customByKey.has(key)) {
+                      const custom = next
+                        ? [...visibleCustom, key]
+                        : visibleCustom.filter((item) => item !== key);
+                      if (state.cols.length + custom.length === 0) return;
+                      apply({ customCols: custom });
+                      return;
+                    }
+
                     const cols = next
-                      ? [...state.cols, key]
+                      ? [...state.cols, key as ContactColumnKey]
                       : state.cols.filter((item) => item !== key);
-                    apply({ cols: cols.length > 0 ? cols : [...DEFAULT_COLUMNS] });
+                    if (cols.length + visibleCustom.length === 0) return;
+                    apply({ cols });
                   }}
-                  onReset={() => apply({ cols: [...DEFAULT_COLUMNS] })}
+                  onReset={() =>
+                    apply({
+                      cols: [...DEFAULT_COLUMNS],
+                      customCols: customColumns.map((column) => column.key),
+                    })
+                  }
                 />
               </div>
             ) : null}
@@ -231,9 +305,9 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
         <div className="min-h-0 flex-1 overflow-auto">
           <Form action="/contacts" scroll={false}>
             {/* Sort, columns and page size survive a search. */}
-            <input type="hidden" name="sort" value={state.sort} />
+            <input type="hidden" name="sort" value={state.customSort ?? state.sort} />
             <input type="hidden" name="dir" value={state.dir} />
-            <input type="hidden" name="cols" value={state.cols.join(',')} />
+            <input type="hidden" name="cols" value={[...state.cols, ...visibleCustom].join(',')} />
             <input type="hidden" name="size" value={state.size} />
 
             <table className="crm-data-table w-full border-collapse text-left text-sm">
@@ -258,9 +332,10 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
                       />
                     </th>
                     {headerGroup.headers.map((header) => {
-                      const key = header.column.id as ContactColumnKey;
-                      const definition = columnDef(key);
-                      const sorted = state.sort === key;
+                      const key = header.column.id;
+                      const definition = definitionFor(key);
+                      const sorted = state.customSort ? state.customSort === key : state.sort === key;
+                      const custom = customByKey.has(key);
 
                       return (
                         <th
@@ -279,7 +354,14 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
                               type="button"
                               title={`Sort by ${definition.label}`}
                               className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-50"
-                              onClick={() => apply({ sort: key, dir: sorted && state.dir === 'asc' ? 'desc' : 'asc' })}
+                              onClick={() =>
+                                apply({
+                                  ...(custom
+                                    ? { customSort: key }
+                                    : { sort: key as ContactColumnKey, customSort: null }),
+                                  dir: sorted && state.dir === 'asc' ? 'desc' : 'asc',
+                                })
+                              }
                             >
                               {definition.label}
                               {sorted ? <span aria-hidden>{state.dir === 'asc' ? '▲' : '▼'}</span> : null}
@@ -296,8 +378,8 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
                   {/* Keeps the second header row aligned with the checkbox column. */}
                   <th className="sticky top-10 z-10 border-b border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900" />
                   {table.getVisibleLeafColumns().map((column) => {
-                    const key = column.id as ContactColumnKey;
-                    const definition = columnDef(key);
+                    const key = column.id;
+                    const definition = definitionFor(key);
 
                     return (
                       <th
@@ -308,7 +390,7 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
                           column={definition}
                           values={state.filters[key] ?? []}
                           range={state.ranges[key] ?? {}}
-                          options={[]}
+                          options={definition.options ?? []}
                         />
                       </th>
                     );
@@ -333,7 +415,7 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
                 {table.getRowModel().rows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={state.cols.length + 1}
+                      colSpan={visibleCount + 1}
                       className="px-4 py-12 text-center text-zinc-500 dark:text-zinc-400"
                     >
                       No contacts match these filters.
@@ -368,7 +450,7 @@ export function ContactsTable({ rows, total, page, pageCount, state, emptyStateH
                           <td
                             key={cell.id}
                             className={`px-4 py-3 text-zinc-600 dark:text-zinc-400 ${
-                              columnDef(cell.column.id as ContactColumnKey).align === 'right' ? 'text-right' : ''
+                              definitionFor(cell.column.id).align === 'right' ? 'text-right' : ''
                             }`}
                           >
                             <table.FlexRender cell={cell} />

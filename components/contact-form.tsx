@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { useActionState } from 'react';
 
 import { CustomerPicker } from '@/components/customer-picker';
+import { CustomFieldInputs } from '@/components/custom-fields/custom-field-inputs';
 import {
   createContactAction,
   updateContactAction,
   type ContactFormState,
 } from '@/lib/contact-actions';
+import type { CustomFieldDefinition } from '@/lib/custom-fields';
 import type { ContactOption } from '@/lib/data/types';
 import { withFrom } from '@/lib/return-to';
 
@@ -86,6 +88,8 @@ export function ContactForm({
   contactId,
   values,
   customer,
+  customFields = [],
+  customValues,
   from = '',
 }: {
   mode: 'create' | 'edit';
@@ -93,6 +97,10 @@ export function ContactForm({
   values: ContactFormValues;
   /** The attached customer (edit) or a pre-selected one (create). */
   customer: ContactOption | null;
+  /** The administrator-defined contact fields. */
+  customFields?: CustomFieldDefinition[];
+  /** Their opening values, keyed by field key (edit), or undefined to use the defaults. */
+  customValues?: Record<string, string | string[]>;
   /** The contacts table this contact was opened from, so Cancel hands it back. */
   from?: string;
 }) {
@@ -135,6 +143,8 @@ export function ContactForm({
           <Field name="phone" label="Phone" values={values} state={state} type="tel" maxLength={50} autoComplete="tel" />
         </div>
       </section>
+
+      <CustomFieldInputs fields={customFields} values={customValues} invalidField={state.field} />
 
       <div className="flex flex-wrap items-center gap-3">
         <button

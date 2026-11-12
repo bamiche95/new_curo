@@ -16,6 +16,23 @@ import type { PoolConnection } from 'mysql2/promise';
 import { v4 as uuidv4 } from 'uuid';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
+import {
+  describeCustomFieldValue,
+  customFieldColumnKey,
+  normaliseCustomFieldValues,
+  type CustomFieldDefinition,
+  type CustomFieldStoredValue,
+  type CustomFieldSubmission,
+} from '@/lib/custom-fields';
+import {
+  deleteCustomFieldValues,
+  customFieldFilterSql,
+  customFieldSortSql,
+  getActiveCustomFields,
+  readCustomFieldValues,
+  readCustomFieldValuesForMany,
+  writeCustomFieldValues,
+} from '@/lib/data/custom-fields';
 import { customerScopeOf, type CustomerScope } from '@/lib/customer-scope';
 import {
   queryOne,
@@ -27,6 +44,9 @@ import {
   type SqlParam,
 } from '@/lib/db';
 import { QUOTE_STATUSES, type QuoteQueryState } from '@/lib/quote-query';
+import { listMirrorMailboxes } from '@/lib/data/mail-mirror';
+import { escapeHtml } from '@/lib/email/render';
+import { formatDate, formatMoney } from '@/lib/format';
 import {
   normaliseQuoteLine,
   quoteAmountValue,
@@ -158,7 +178,8 @@ const SORT_SQL: Record<string, string> = {
 /** Translates the per-column filters into SQL. Values within one column are OR'd. */
 function buildQuoteWhere(
   state: QuoteQueryState,
-  scope: CustomerScope | null = null
+  scope: CustomerScope | null = null,
+  customFields: CustomFieldDefinition[] = []
 ): { where: string; params: SqlParam[] } {
   // A quote of an archived customer is hidden with its customer, until an
   // administrator restores it from /customers/archived. A quote of a customer the
@@ -168,9 +189,20 @@ function buildQuoteWhere(
   // `listQuotesAwaitingDeletion` for the one screen that still shows them).
   const clauses: string[] = ['cu.deleted_at IS NULL', 'q.delete_requested_at IS NULL'];
   const params: SqlParam[] = [];
+  const customByColumn = new Map(customFields.map((field) => [customFieldColumnKey(field.key), field]));
 
   for (const [key, values] of Object.entries(state.filters)) {
     if (values.length === 0) continue;
+
+    if (key.startsWith('cf:')) {
+      const field = customByColumn.get(key);
+      if (!field) continue;
+      const filter = customFieldFilterSql({ field, recordIdSql: 'q.id', values, range: {} });
+      if (!filter) continue;
+      clauses.push(filter.sql);
+      params.push(...filter.params);
+      continue;
+    }
 
     // Lookup columns match on ids; `none` (offered where an `emptyLabel` is set)
     // means the value is not set at all.
@@ -194,6 +226,16 @@ function buildQuoteWhere(
   }
 
   for (const [key, range] of Object.entries(state.ranges)) {
+    if (key.startsWith('cf:')) {
+      const field = customByColumn.get(key);
+      if (!field) continue;
+      const filter = customFieldFilterSql({ field, recordIdSql: 'q.id', values: [], range });
+      if (!filter) continue;
+      clauses.push(filter.sql);
+      params.push(...filter.params);
+      continue;
+    }
+
     const sql = NUMERIC_FILTER_SQL[key];
     if (!sql) continue;
     if (range.min !== undefined) {
@@ -217,8 +259,9 @@ function buildQuoteWhere(
 /** The flexible quotes table query: multi-value filters, sorting and paging. */
 export async function listQuotes(state: QuoteQueryState): Promise<PagedResult<QuoteTableRow>> {
   const user = await verifySession();
+  const customFields = await getActiveCustomFields('quote');
 
-  const { where, params } = buildQuoteWhere(state, customerScopeOf(user));
+  const { where, params } = buildQuoteWhere(state, customerScopeOf(user), customFields);
 
   const totalRow = await queryOne<{ total: number }>(
     `SELECT COUNT(*) AS total ${QUOTE_JOINS} ${where}`,
@@ -228,7 +271,16 @@ export async function listQuotes(state: QuoteQueryState): Promise<PagedResult<Qu
   const pageCount = Math.max(1, Math.ceil(total / state.size));
   const page = Math.min(Math.max(1, state.page), pageCount);
 
-  const orderBy = SORT_SQL[state.sort] ?? SORT_SQL.quote_no;
+  let orderBy = SORT_SQL[state.sort] ?? SORT_SQL.quote_no;
+  const sortParams: SqlParam[] = [];
+  const customSortField = state.customSort
+    ? customFields.find((field) => customFieldColumnKey(field.key) === state.customSort)
+    : undefined;
+  if (customSortField) {
+    const sort = customFieldSortSql(customSortField, 'q.id');
+    orderBy = sort.sql;
+    sortParams.push(...sort.params);
+  }
   const direction = state.dir === 'desc' ? 'DESC' : 'ASC';
 
   const rows = await queryRows<QuoteTableRow>(
@@ -237,8 +289,13 @@ export async function listQuotes(state: QuoteQueryState): Promise<PagedResult<Qu
      ${where}
       ORDER BY ${orderBy} ${direction}, q.quote_no ASC
       LIMIT ? OFFSET ?`,
-    [...params, state.size, (page - 1) * state.size]
+    [...params, ...sortParams, state.size, (page - 1) * state.size]
   );
+
+  if (rows.length > 0 && (state.customCols ?? []).length > 0) {
+    const values = await readCustomFieldValuesForMany('quote', rows.map((row) => row.id));
+    for (const row of rows) row.custom = values.get(row.id) ?? {};
+  }
 
   return { rows, total, page, pageCount };
 }
@@ -689,6 +746,156 @@ export async function getQuoteDocument(
   };
 }
 
+/* --------------------------------------------------------------------------- *
+ * Emailing a quote
+ * --------------------------------------------------------------------------- */
+
+/** One person a quote email can be addressed to. `id` is a contact; null is the account itself. */
+export type QuoteMailRecipient = {
+  id: string | null;
+  name: string;
+  email: string;
+};
+
+/**
+ * What the "Email quote" window opens with.
+ *
+ * The words are built here rather than in the browser for the same reason every other quote
+ * sentence is: the amount and the validity date are the quote's, and a draft that says something
+ * the document does not is the one mistake this feature could make that nobody would catch before
+ * Send.
+ *
+ * The mailbox is the signed-in person's own, chosen by exactly the rule the mail screen uses
+ * (`listMirrorMailboxes`), so "can I send this?" is answered once and in one place.
+ */
+export type QuoteMailContext = {
+  quoteId: string;
+  quoteNo: string | null;
+  quoteName: string;
+  customerId: string;
+  customerName: string;
+  /** Everyone at the customer with an address the picker can offer, alphabetically. */
+  recipients: QuoteMailRecipient[];
+  /** Who the message is addressed to before anybody chooses: the quote's contact, else the account. */
+  primary: QuoteMailRecipient | null;
+  /** The mailbox it would go from, or null when this person may not send mail at all. */
+  mailbox: { id: string; name: string; email: string } | null;
+  subject: string;
+  /** The starting body, as the editor's HTML. */
+  html: string;
+};
+
+/** The first name a letter would open with, from the shapes a contact can have. */
+function salutationName(contact: { first_name: string | null; name: string } | null): string | null {
+  if (!contact) return null;
+  const first = contact.first_name?.trim();
+  if (first) return first;
+  return contact.name.trim() || null;
+}
+
+/**
+ * The subject and the first draft of a quote email.
+ *
+ * Deliberately plain: a person is going to edit it, and a paragraph of marketing copy they have to
+ * delete is worse than a sentence they have to extend. Everything quoted from the quote is
+ * escaped, because a customer called `Smith & Sons` is normal and a body built from it must still
+ * be valid markup.
+ */
+function quoteMailDefaults(quote: QuoteDocument): { subject: string; html: string } {
+  const number = quote.quote_no?.trim();
+  const subject = number
+    ? `Quote ${number}${quote.quote_name.trim() ? ` — ${quote.quote_name.trim()}` : ''}`
+    : `Quote — ${quote.quote_name.trim()}`;
+
+  const hello = salutationName(quote.contact) ?? quote.customer.name.trim();
+  const amount =
+    quote.amount === null || quote.amount === ''
+      ? ''
+      : ` It comes to ${formatMoney(quote.amount, quote.currency)}`;
+  const valid = quote.valid_until ? ` and is valid until ${formatDate(quote.valid_until)}` : '';
+
+  const paragraphs = [
+    `<p>Dear ${escapeHtml(hello)},</p>`,
+    `<p>Please find our quote${number ? ` ${escapeHtml(number)}` : ''} attached as a PDF.${amount}${valid}.</p>`,
+    '<p>If you would like to go ahead, or have any questions about it, just reply to this email.</p>',
+  ];
+
+  if (quote.owner?.name) {
+    paragraphs.push(`<p>Kind regards,<br />${escapeHtml(quote.owner.name)}</p>`);
+  }
+
+  return { subject: subject.slice(0, 300), html: paragraphs.join('\n') };
+}
+
+/**
+ * Everything the "Email quote" window needs, or null when the quote is not there to send.
+ *
+ * The quote is read through `getQuoteDocument`, so a quote marked for deletion cannot be emailed
+ * by anybody — the same rule that hides it from the record and the print route. That also means
+ * the draft is built from the stored document rather than from whatever the screen happens to be
+ * showing, which is what keeps a re-sent quote identical to the one that was first sent.
+ */
+export async function getQuoteMailContext(quoteId: string): Promise<QuoteMailContext | null> {
+  const actor = await verifySession();
+  const quote = await getQuoteDocument(quoteId);
+  if (!quote) return null;
+
+  const [contacts, mailboxes, account] = await Promise.all([
+    queryRows<{ id: string; first_name: string | null; last_name: string; email: string | null }>(
+      `SELECT id, first_name, last_name, email
+         FROM contacts
+        WHERE customer_id = ? AND email IS NOT NULL AND email <> ''
+        ORDER BY last_name ASC, first_name ASC`,
+      [quote.customer.id]
+    ),
+    listMirrorMailboxes(actor),
+    queryOne<{ email: string | null }>('SELECT email FROM customers WHERE id = ? LIMIT 1', [
+      quote.customer.id,
+    ]),
+  ]);
+
+  const recipients: QuoteMailRecipient[] = contacts.map((contact) => ({
+    id: contact.id,
+    name:
+      [contact.first_name, contact.last_name].filter(Boolean).join(' ').trim() || 'Unnamed contact',
+    email: (contact.email ?? '').trim(),
+  }));
+
+  // The account's own address is offered too, because a quote is sometimes answered by whoever
+  // reads the switchboard rather than by the person who asked for it.
+  const own = account?.email?.trim();
+  if (own && !recipients.some((row) => row.email.toLowerCase() === own.toLowerCase())) {
+    recipients.push({ id: null, name: quote.customer.name, email: own });
+  }
+
+  const primary =
+    recipients.find((row) => row.id !== null && row.id === quote.contact?.id) ??
+    (quote.contact?.email
+      ? { id: quote.contact.id, name: quote.contact.name, email: quote.contact.email.trim() }
+      : null) ??
+    recipients[0] ??
+    null;
+
+  // The person's own mailbox before any other they may open, which is what "sent from" should mean.
+  const mine = actor.email?.toLowerCase();
+  const mailbox =
+    mailboxes.find((row) => row.email.toLowerCase() === mine) ?? mailboxes[0] ?? null;
+
+  return {
+    quoteId: quote.id,
+    quoteNo: quote.quote_no,
+    quoteName: quote.quote_name,
+    customerId: quote.customer.id,
+    customerName: quote.customer.name,
+    recipients,
+    primary,
+    mailbox: mailbox ? { id: mailbox.id, name: mailbox.name, email: mailbox.email } : null,
+    ...quoteMailDefaults(quote),
+  };
+}
+
+
+
 
 /* --------------------------------------------------------------------------- *
  * Marking quotes for deletion, approving it, and reading the trail
@@ -895,6 +1102,9 @@ export async function deleteQuotes(
       const doomed = rows.map((row) => row.id);
       await logQuoteDeletion(connection, rows, 'DELETED', actor);
 
+      // `custom_field_values` is polymorphic, so `quote_items`'s cascade cannot reach it.
+      await deleteCustomFieldValues(connection, 'quote', doomed);
+
       // One batched INSERT, so the trail rows and the delete share a transaction.
       const params: SqlParam[] = [];
       const tuples = rows.map((row) => {
@@ -1005,6 +1215,8 @@ export type QuoteInput = {
   amount: string;
   /** The line editor's rows, straight out of its hidden JSON field. */
   lines: unknown;
+  /** The submitted `cf_*` inputs, keyed by field key. Re-validated in the data layer. */
+  customValues: CustomFieldSubmission;
 };
 
 export type QuoteWriteResult =
@@ -1108,6 +1320,7 @@ export async function createQuote(input: QuoteInput): Promise<QuoteWriteResult> 
 
       await insertQuoteHeaderOn(connection, id, allocated, write, actor.id);
       await insertQuoteLines(connection, id, write.lines);
+      await writeCustomFieldValues(connection, 'quote', id, write.customFields, write.customValues, actor.id);
 
       // The customer's Updates tab reads this trail, so the new quote shows up there.
       await logQuoteActivityOn(connection, {
@@ -1154,6 +1367,9 @@ type ResolvedQuoteWrite = {
   mainBody: string;
   termsConditions: string;
   lines: QuoteLineValues[];
+  /** The active quote fields at save time, and the value each one is to hold. */
+  customFields: CustomFieldDefinition[];
+  customValues: Record<string, CustomFieldStoredValue>;
 };
 
 /**
@@ -1420,6 +1636,10 @@ async function resolveQuoteWrite(
 
   const amount = resolveQuoteAmount(input.amount, lines, layout);
 
+  const customFields = await getActiveCustomFields('quote');
+  const custom = normaliseCustomFieldValues(customFields, input.customValues ?? {});
+  if (!custom.ok) return { ok: false, error: custom.error, field: custom.field };
+
   return {
     ok: true,
     value: {
@@ -1440,6 +1660,8 @@ async function resolveQuoteWrite(
       mainBody,
       termsConditions,
       lines,
+      customFields,
+      customValues: custom.value,
     },
   };
 }
@@ -1714,6 +1936,9 @@ export async function updateQuote(
   const resolved = await resolveQuoteWrite(input, scope);
   if (!resolved.ok) return resolved;
   const write = resolved.value;
+  // Read before the save, so the quote's own trail can say what each field held.
+  const previousCustom =
+    write.customFields.length > 0 ? await readCustomFieldValues('quote', id) : {};
 
   try {
     return await withTransaction(async (connection): Promise<QuoteUpdateResult> => {
@@ -1783,6 +2008,7 @@ export async function updateQuote(
       // A stored line has no identity of its own, so the lines are replaced in one insert.
       await runOn(connection, 'DELETE FROM quote_items WHERE quote_id = ?', [id]);
       await insertQuoteLines(connection, id, write.lines);
+      await writeCustomFieldValues(connection, 'quote', id, write.customFields, write.customValues, actor.id);
 
 
       const label = current.quote_no ?? current.quote_name;
@@ -1816,6 +2042,21 @@ export async function updateQuote(
           fieldName: change.field,
           previous: change.previous,
           next: change.next,
+          actorId: actor.id,
+        });
+      }
+
+      for (const field of write.customFields) {
+        const previous = describeCustomFieldValue(field, previousCustom[field.key]);
+        const next = describeCustomFieldValue(field, write.customValues[field.key]);
+        if (previous === next) continue;
+
+        await logQuoteFieldChangeOn(connection, {
+          customerId: write.customer.id,
+          entityId: id,
+          fieldName: `cf_${field.key}`,
+          previous: previous === '' ? null : previous,
+          next: next === '' ? null : next,
           actorId: actor.id,
         });
       }

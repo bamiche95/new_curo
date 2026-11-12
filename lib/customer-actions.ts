@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import type { CellUpdateResult, CustomerColumnKey } from '@/lib/customer-query';
+import { readCustomFieldFormValues } from '@/lib/custom-fields';
 import {
   addCustomerComment,
   archiveCustomers,
@@ -15,6 +16,7 @@ import {
   updateCustomerField,
   type CustomerInput,
 } from '@/lib/data/customers';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
 import { syncCrmCustomerToTransport } from '@/lib/transport/sync';
 
 /**
@@ -126,9 +128,23 @@ const CUSTOMER_FORM_FIELDS = [
   'country',
 ] as const;
 
-function readCustomerForm(formData: FormData): { values: Record<string, string>; input: CustomerInput } {
+async function readCustomerForm(
+  formData: FormData
+): Promise<{ values: Record<string, string>; input: CustomerInput }> {
   const values: Record<string, string> = {};
   for (const field of CUSTOMER_FORM_FIELDS) values[field] = String(formData.get(field) ?? '');
+
+  // The custom inputs are read through the active definitions, so an input left behind
+  // by a deleted field is ignored rather than smuggled into the save.
+  const customFields = await getActiveCustomFields('customer');
+  const customValues = readCustomFieldFormValues(customFields, formData);
+  for (const field of customFields) {
+    const name = `cf_${field.key}`;
+    values[name] =
+      field.type === 'multiselect'
+        ? formData.getAll(name).filter((entry): entry is string => typeof entry === 'string').join(',')
+        : String(formData.get(name) ?? '');
+  }
 
   return {
     values,
@@ -146,6 +162,7 @@ function readCustomerForm(formData: FormData): { values: Record<string, string>;
       county: values.county,
       postcode: values.postcode,
       country: values.country,
+      customValues,
     },
   };
 }
@@ -158,7 +175,7 @@ export async function createCustomerAction(
   _previous: CustomerFormState,
   formData: FormData
 ): Promise<CustomerFormState> {
-  const { values, input } = readCustomerForm(formData);
+  const { values, input } = await readCustomerForm(formData);
   const result = await createCustomer(input);
 
   if (!result.ok) return { error: result.error, field: result.field, values };
@@ -182,7 +199,7 @@ export async function updateCustomerAction(
   const customerId = String(formData.get('customerId') ?? '');
   if (!customerId) return { error: 'Missing customer.' };
 
-  const { values, input } = readCustomerForm(formData);
+  const { values, input } = await readCustomerForm(formData);
   const result = await updateCustomer(customerId, input);
 
   if (!result.ok) return { error: result.error, field: result.field, values };

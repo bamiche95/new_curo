@@ -10,6 +10,12 @@
  * the original body — the shape every mail client produces, with the styles inline, because a
  * `class` name dies the moment the message leaves this application.
  *
+ * The mailbox's signature is the other thing a window opens with, and it is part of the body
+ * rather than a field beside it: what the editor holds is exactly what is sent, so a signature
+ * that is deleted from the window is a signature that is not sent. That is also why it sits
+ * *above* the attribution line and the quote — the order Outlook produces, and the one a person
+ * writes above without having to scroll past their own footer.
+ *
  * The one thing the quote does not keep is a `cid:` reference: a picture inside an original body
  * is written as `<img src="cid:…">`, which means something only in the message that carried it.
  * The compose window is handed the URLs to show instead (`pointInlineImagesAtUrls`), and the send
@@ -65,6 +71,43 @@ const QUOTE_STYLE = 'margin:0;padding-left:12px;border-left:2px solid #d4d4d8;co
 
 /** Where the attribution line sits above the quote. */
 const ATTRIBUTION_STYLE = 'margin:16px 0 4px;color:#71717a';
+
+/**
+ * One empty line, in the only spelling that survives the trip: a bare `<p></p>` collapses
+ * in most mail clients, while a paragraph holding a `<br>` is drawn as one blank line in
+ * all of them, and in the editor too.
+ */
+const BLANK_LINE = '<p><br></p>';
+
+/**
+ * How much empty room a reply opens with.
+ *
+ * The caret and the eye start in clear space instead of inside the attribution line, so
+ * typing above the quote never means selecting the original's first words first. The
+ * editor's own paragraph margins add to this, which is why the quote sits a little lower
+ * on screen than five typed lines.
+ */
+const REPLY_BLANK_LINES = 5;
+
+/**
+ * How many empty paragraphs a new message opens with, above its signature.
+ *
+ * Two is enough for the signature not to sit in the first line the caret lands on, and few
+ * enough that a window opened by mistake does not look like an empty page. A window with no
+ * signature opens with nothing at all, which is what it did before signatures existed.
+ */
+const NEW_BLANK_LINES = 2;
+
+/**
+ * The signature, and the blank line that separates it from whatever follows.
+ *
+ * Nothing at all when there is no signature, so a mailbox without one produces exactly the body
+ * this function produced before signatures existed — the blank line is not an extra, it is the
+ * space a footer needs to not read as part of the quote below it.
+ */
+function signatureThenGap(signature: string): string {
+  return signature ? `${signature}${BLANK_LINE}` : '';
+}
 
 /** `Re:`, `RE:`, and the German and Swedish spellings, which the same office uses. */
 const REPLY_PREFIX = /^\s*(?:re|aw|sv|vs|antw)\s*:/i;
@@ -135,21 +178,41 @@ export function pointInlineImagesAtUrls(html: string, inline: QuotedInlineImage[
   );
 }
 
-/** The attribution line and the quoted original, which is all a reply is. */
-function replyHtml(source: ComposeSource, inline: QuotedInlineImage[] = []): string {
+/**
+ * The attribution line and the quoted original, which is all a reply is.
+ *
+ * The blank lines above it put the caret in clear space: an answer is written at the top
+ * of the window, not in front of the words it is answering. The signature goes between the
+ * answer and the attribution, so typing starts above it and the quote starts below it.
+ */
+function replyHtml(
+  source: ComposeSource,
+  inline: QuotedInlineImage[] = [],
+  signature = ''
+): string {
   const who = addressLine(source.fromName, source.fromEmail);
   const when = formatDateTime(source.sentAt);
   const attribution = [when, who].filter(Boolean).join(', ');
 
   return (
-    '<p></p>' +
+    BLANK_LINE.repeat(REPLY_BLANK_LINES) +
+    signatureThenGap(signature) +
     `<p style="${ATTRIBUTION_STYLE}">${escapeHtml(attribution)} wrote:</p>` +
     `<blockquote style="${QUOTE_STYLE}">${quotedBody(source, inline)}</blockquote>`
   );
 }
 
-/** A forward keeps the header block, because that is what the new recipient replies to. */
-function forwardHtml(source: ComposeSource, inline: QuotedInlineImage[] = []): string {
+/**
+ * A forward keeps the header block, because that is what the new recipient replies to.
+ *
+ * It opens the same way a reply does — the same room to write in, the signature in the same
+ * place above the header block — so the two windows differ only in what they quote.
+ */
+function forwardHtml(
+  source: ComposeSource,
+  inline: QuotedInlineImage[] = [],
+  signature = ''
+): string {
   const rows: [string, string][] = [
     ['From', addressLine(source.fromName, source.fromEmail)],
     ['Sent', formatDateTime(source.sentAt)],
@@ -164,7 +227,8 @@ function forwardHtml(source: ComposeSource, inline: QuotedInlineImage[] = []): s
     .join('<br>');
 
   return (
-    '<p></p>' +
+    BLANK_LINE.repeat(REPLY_BLANK_LINES) +
+    signatureThenGap(signature) +
     '<p style="margin:16px 0 4px"><strong>---------- Forwarded message ----------</strong></p>' +
     `<p style="margin:0 0 8px;color:#71717a">${header}</p>` +
     `<blockquote style="${QUOTE_STYLE}">${quotedBody(source, inline)}</blockquote>`
@@ -210,6 +274,37 @@ export function bareAddress(entry: string): string | null {
 /** The plain-text half every message carries: the HTML reduced to words. */
 export function textAlternative(html: string): string {
   return htmlToText(html);
+}
+
+/** Words only, so two spellings of the same line compare equal. */
+function collapseWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * True when a body is nothing but the mailbox's own signature.
+ *
+ * A compose window opens with the signature already written (`composeDefaults`), which means an
+ * untouched window is not empty — it holds a footer, a logo and a confidentiality notice — and a
+ * send guard that only asked "is there any text?" would happily deliver that. This is the
+ * question that guard actually meant to ask.
+ *
+ * The comparison collapses whitespace first, and has to: the browser re-serialises the body
+ * between the window opening and the form being posted, and the `<table>` inside a signature
+ * comes back with newlines between its rows that the stored copy did not have. The words are the
+ * same words, and that is what matters here.
+ *
+ * `false` for a mailbox with no signature, so nothing is ever judged empty on its account.
+ */
+export function isSignatureOnly(
+  bodyText: string,
+  signatureHtml: string | null | undefined
+): boolean {
+  const signature = signatureHtml?.trim() ? collapseWhitespace(textAlternative(signatureHtml)) : '';
+  if (!signature) return false;
+
+  const written = collapseWhitespace(bodyText);
+  return written !== '' && written === signature;
 }
 
 /**
@@ -270,6 +365,10 @@ export function composeSourceOf(
  * * A quote keeps the original's pictures: `inline` is what turns each `cid:` reference in the
  *   quoted body into a URL this application serves, so the editor shows the picture instead of a
  *   broken image. A new message has no source and therefore nothing to rewrite.
+ * * The mailbox's signature (`signature`) is written into the body in every mode, because that is
+ *   what "the message I send carries my signature" means: the send action forwards whatever the
+ *   window holds, so a signature that is not in the body is not in the message. A mailbox without
+ *   one produces exactly the body this function produced before it knew about signatures.
  */
 export function composeDefaults(input: {
   mode: ComposeMode;
@@ -278,17 +377,26 @@ export function composeDefaults(input: {
   ownAddress: string;
   /** The source message's inline pictures, ready to be pointed at. */
   inline?: QuotedInlineImage[];
+  /** The mailbox's stored signature (`exchange_mailboxes.signature_html`), or null. */
+  signature?: string | null;
 }): ComposeDefaults {
-  const { mode, source, ownAddress, inline = [] } = input;
+  const { mode, source, ownAddress, inline = [], signature: rawSignature } = input;
+  const signature = rawSignature?.trim() ?? '';
   const blank: ComposeDefaults = { to: '', cc: '', bcc: '', subject: '', html: '', showCcBcc: false };
 
-  if (mode === 'new' || !source) return blank;
+  if (mode === 'new' || !source) {
+    // A new message is the signature and the room above it. Without one it stays empty, which is
+    // why the window still opens blank on a mailbox that has none.
+    return signature
+      ? { ...blank, html: `${BLANK_LINE.repeat(NEW_BLANK_LINES)}${signature}` }
+      : blank;
+  }
 
   if (mode === 'forward') {
     return {
       ...blank,
       subject: forwardSubject(source.subject),
-      html: forwardHtml(source, inline),
+      html: forwardHtml(source, inline, signature),
     };
   }
 
@@ -309,7 +417,7 @@ export function composeDefaults(input: {
     cc: cc.join(', '),
     bcc: '',
     subject: replySubject(source.subject),
-    html: replyHtml(source, inline),
+    html: replyHtml(source, inline, signature),
     showCcBcc: cc.length > 0,
   };
 }

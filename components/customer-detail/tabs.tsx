@@ -1,10 +1,11 @@
 import { RecordTabs, recordTabKey } from '@/components/record-tabs';
 import { withFrom } from '@/lib/return-to';
 
-/** The seven tabs of a customer record, in display order. */
+/** The eight tabs of a customer record, in display order. */
 export const CUSTOMER_TABS = [
   { key: 'details', label: 'Details' },
   { key: 'contacts', label: 'Contacts' },
+  { key: 'emails', label: 'Emails' },
   { key: 'quotes', label: 'Quotes' },
   { key: 'jobs', label: 'Jobs' },
   { key: 'updates', label: 'Updates' },

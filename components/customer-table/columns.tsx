@@ -8,6 +8,7 @@ import { IndustryBadge, StatusBadge } from '@/components/badges';
 import { EditableCell } from '@/components/customer-table/editable-cell';
 import type { ListTableFeatureSet } from '@/components/table/table-config';
 import { CUSTOMER_COLUMNS, CELL_EDIT_LABELS, CELL_EDIT_VALUES, type CustomerColumnKey } from '@/lib/customer-query';
+import { describeCustomFieldValue, type CustomFieldColumn } from '@/lib/custom-fields';
 import type { CustomerTableRow, LookupOption } from '@/lib/data/types';
 import { formatNumber } from '@/lib/format';
 import { withFrom } from '@/lib/return-to';
@@ -101,6 +102,8 @@ export type CustomerCellOptions = {
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /** The administrator-defined columns this table offers (already filtered by `showInList`). */
+  customColumns?: CustomFieldColumn[];
   /**
    * The table's own URL, so a row opens its record with a way back to exactly this
    * table (search, view, sort, page) — see `lib/return-to.ts`. Empty when nothing
@@ -117,7 +120,7 @@ export type CustomerCellOptions = {
 export function createCustomerColumns(
   options: CustomerCellOptions
 ): ColumnDef<ListTableFeatureSet, CustomerTableRow>[] {
-  return CUSTOMER_COLUMNS.map((column) => ({
+  const base: ColumnDef<ListTableFeatureSet, CustomerTableRow>[] = CUSTOMER_COLUMNS.map((column) => ({
     id: column.key,
     accessorFn: (row: CustomerTableRow) => row[ACCESSORS[column.key]],
     header: column.label,
@@ -150,4 +153,28 @@ export function createCustomerColumns(
       );
     },
   }));
+
+  // Administrator-defined columns are read-only: their value is written on the form,
+  // and a cell has no editor that could respect the field's own rules.
+  const custom: ColumnDef<ListTableFeatureSet, CustomerTableRow>[] = (options.customColumns ?? []).map(
+    (column) => ({
+      id: column.key,
+      accessorFn: (row: CustomerTableRow) =>
+        describeCustomFieldValue(column.field, row.custom?.[column.field.key]),
+      header: column.label,
+      cell: (context) => {
+        const text = describeCustomFieldValue(
+          column.field,
+          context.row.original.custom?.[column.field.key]
+        );
+        return text === '' ? (
+          <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>
+        ) : (
+          text
+        );
+      },
+    })
+  );
+
+  return [...base, ...custom];
 }

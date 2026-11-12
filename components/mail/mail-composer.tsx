@@ -1,5 +1,6 @@
 import { ComposeForm } from '@/components/mail/compose-form';
-import type { MirrorAttachment, MirrorMessage } from '@/lib/data/mail-mirror';
+import { verifySession } from '@/lib/auth/dal';
+import { mailboxSignature, type MirrorAttachment, type MirrorMessage } from '@/lib/data/mail-mirror';
 import type { MessageBodyResult } from '@/lib/exchange/mail-body';
 import { composeDefaults, composeSourceOf, type ComposeMode } from '@/lib/mail-compose';
 import { inlineAttachmentUrl } from '@/lib/mail-inline';
@@ -15,8 +16,15 @@ import { inlineAttachmentUrl } from '@/lib/mail-inline';
  * `message` is the one being answered or forwarded. It is null for a new message, and also for a
  * reply whose message has gone from the mirror — the window opens blank rather than refusing,
  * because a person who clicked Reply has somewhere to write.
+ *
+ * The mailbox's signature is read here, at the one moment it is wanted, and resolved for the
+ * person writing: the block on the mailbox is a company template with `{{name}}`,
+ * `{{job_title}}` and `{{email}}` in it (`lib/mail-signature`), and what the editor opens with is
+ * that template filled in with their details and this mailbox's address. Putting it on
+ * `listMirrorMailboxes` instead would carry a `mediumtext` full of pictures through a query the
+ * mail screen runs twice on every render, for a value it shows nowhere.
  */
-export function MailComposer({
+export async function MailComposer({
   mode,
   mailbox,
   message,
@@ -53,7 +61,23 @@ export function MailComposer({
       : [];
   });
 
-  const defaults = composeDefaults({ mode, source, ownAddress: mailbox.email, inline });
+  // Who is writing decides what the signature says: `{{name}}` is their first and last name and
+  // `{{job_title}}` their title, both from the signed-in account, while `{{email}}` comes from the
+  // mailbox this composer opened on. `verifySession()` is React-cached, so this is the same lookup
+  // the page has already done.
+  const user = await verifySession();
+
+  const defaults = composeDefaults({
+    mode,
+    source,
+    ownAddress: mailbox.email,
+    inline,
+    signature: await mailboxSignature(mailbox.id, {
+      firstName: user.firstName,
+      lastName: user.lastName,
+      jobTitle: user.jobTitle,
+    }),
+  });
 
   // Only a forward carries the original files: a reply already includes them in the quote, and
   // attaching them again would send the same PDF to everybody twice.

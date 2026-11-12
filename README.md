@@ -426,6 +426,72 @@ The header carries the ways out of the record — **Edit quote**, **Print**, and
   it. An administrator previewing one from `/quotes/to-be-deleted` (`?preview=1`) sees the record with the banner,
   but no Edit button.
 
+### Custom fields
+
+`/settings/custom-fields` (administrators only) adds fields to **customers**, **contacts** and
+**quotes** without a code change or a deploy. A field appears on the matching create/edit form
+and on the record page as soon as it is saved, and - ticked "Offer as a column" - in that
+table's column picker, filters and sorts, and in the report builder, the CSV download and the
+printable report. Nothing is cached between requests: the forms, tables and reports read the
+definitions when they render.
+
+Each field belongs to exactly one entity and has a **key** and a **label**. The key
+(`waste_stream`) is what forms, saved views and report links use, and cannot change once the
+field exists; the label (`Waste stream`) is what people read and can be renamed at any time.
+Fields are grouped on the form and the record card by their optional **section**.
+
+| Type | Stored as | Notes |
+| --- | --- | --- |
+| Short text, long text, email, phone, web address | `value_text` | The three typed ones validate their shape on the server; the maximum length is configurable |
+| Whole number, decimal | `value_number` | Optional lowest/highest value, enforced on save. Both filter as a min/max range |
+| Date | `value_date` | A real `DATE` column, so it sorts and filters as a date rather than as text |
+| Yes / no | `value_bool` | Always stores yes or no, so a filter can find "No" as well as "Yes" |
+| Picklist | `value_text` (option id) | Choices are rows in `custom_field_options`; renaming one keeps every record that holds it |
+| Picklist (several) | `value_text` (JSON array of ids) | Joined by name wherever it is shown, in the picker's own order |
+
+Behaviour worth knowing:
+
+- **Clearing a value deletes the row.** "Not set" has one representation, so `is_empty` and the
+  "Not set" filter choice mean what they say. The checkbox is the exception: it always stores
+  yes or no.
+- **Deleting a choice retires it**, it does not delete it: records keep reading its name, and
+  the picker simply stops offering it.
+- **Switching a field off** keeps every value and removes the field from the forms, tables and
+  reports. **Deleting a field** removes it and every value recorded against it, for good.
+- **A field's type cannot change once it holds values** - create a new field instead, which is
+  the safe direction.
+- The server re-validates every submitted value against the active definitions, on the same
+  transaction that saves the record. Unknown `cf_*` inputs (a deleted field's leftovers) and
+  values for switched-off fields are ignored, never written.
+- Custom values are written inside the record's own transaction, and every save is recorded on
+  the record's Updates trail (customer and quote trails, and the owning customer's trail for a
+  contact) as one row per changed field.
+- Deleting a customer takes its contacts' and quotes' custom values with it. The value table has
+  no foreign key to the records it describes - its `entity_id` is polymorphic - so every delete
+  path (`purgeCustomers`, contact delete, `deleteQuotes`) removes them explicitly, in the same
+  transaction.
+
+Set it up once per database:
+
+```
+npm run db:migrate-custom-fields
+```
+
+The migration is idempotent and touches no existing row: it creates `custom_fields`,
+`custom_field_options` and `custom_field_values`. It is safe to run on a live database, and safe
+to run again.
+
+Known limits:
+
+- Tables show custom columns but do not edit them in place; the value is written on the form,
+  which is where the field's own rules (required, length, range, choices) can be enforced.
+- A new field is never forced into a saved view or a saved report: a view keeps exactly the
+  columns it stored, and a report starts with the columns it chose. The plain table shows a
+  field marked "Offer as a column"; clear that tick to keep it off the table.
+- A picklist cannot pre-select a default for new records (its choices do not exist yet while
+  the field is being defined); the other types can.
+- The 73 custom fields in the legacy Vtiger database are not imported.
+
 ### Reports
 
 `/reports` builds a report out of the data the rest of the app holds: choose what a row is
@@ -698,6 +764,29 @@ What the window offers:
   they display while composing. At send time `extractInlineImages()` lifts each one out into a real MIME
   part with a `Content-ID` and points the `<img>` at `cid:` — the only form a mail client is guaranteed to
   draw, and the form the reading pane already resolves back to `/api/mail/attachments/<id>`.
+- **The mailbox's signature** is already in the body when the window opens, in every mode. It is not a
+  field beside the message: the send action forwards whatever the editor holds, so a signature that is
+  not in the body is not in the message, and one deleted from the window is not sent either. That is why
+  it sits *above* the attribution line and the quote — the order Outlook produces. It lives on the
+  mailbox row (`exchange_mailboxes.signature_html`, `npm run db:migrate-mail-signature`), is written on
+  **Settings → Mailboxes**, and is pasted from Outlook in the HTML view rather than typed: the editor's
+  paste cleaner drops every `style` and `class` it did not write, which is exactly what a signature is
+  made of. Its pictures are `data:` URLs put in by *Insert picture* — a logo fetched from a web server is
+  a broken image in every inbox that blocks remote content — and the same `extractInlineImages()` step
+  turns each one into a real part at send time, so a four-picture signature costs four of the twenty
+  parts, not its deliverability. The three lines that belong to a person are written as `{{name}}`,
+  `{{job_title}}` and `{{email}}` and resolved for whoever is writing when the window opens
+  (`lib/mail-signature`): one company block serves every account, `{{name}}` is their first name and
+  surname as **Settings → Users** spells them (`users.first_name` + `users.last_name`,
+  `npm run db:migrate-user-names`), `{{email}}` is the mailbox the mail
+  leaves from — which is what the `mailto:` beside it has to reach — and a sender with no job title
+  (`users.job_title`, `npm run db:migrate-user-job-title`, set on **Settings → Users**) leaves that line
+  out instead of leaving a blank one.
+- **An untouched window still refuses to send.** `sendMailAction` compares the body's text against the
+  signature resolved for the same sender the compose window resolved it for (`isSignatureOnly`, whitespace
+  collapsed because the browser re-serialises the table on the way back), so a window nobody typed in is
+  refused for having nothing to say — while a message with a line of its own above the signature goes out
+  with both.
 
 Nothing is saved as a draft yet: closing the window, or a failed send followed by a reload, loses what was
 typed. A draft would be an `APPEND` to `\Drafts` with `\Draft`, which is the one piece of this feature that
@@ -961,7 +1050,7 @@ in the bell's panel on each browser that wants them.
 | `/settings` | Settings hub: a styled card per area of reference data — Industries, **Customer statuses** and **Users** (administrators only) are live, **Customer access** (administrators only) sits with them, and Quote types, Quote catalogue and Assignment groups are badged **Coming soon** until their pages exist |
 | `/settings/industries` | The industry picklist: sort order, active flag, and how many live customers hold each value. Anyone can add one; only an administrator can change, switch off or remove one |
 | `/settings/customer-statuses` | The customer status picklist: code, name, the badge colour, sort order and how many live customers hold each value. Anyone can add one (colour included); only an administrator can change, switch off or remove one |
-| `/settings/users` | **Administrators only**: the accounts that can sign in, with add / edit / delete in modals, temporary passwords, the admin flag, lockouts and who last signed in |
+| `/settings/users` | **Administrators only**: the accounts that can sign in, with add / edit / delete in modals, temporary passwords, the admin flag, lockouts, who last signed in, the first name and surname their email signature prints, and the job title that sits under them |
 | `/settings/access` | **Administrators only**: one switch per account between **All customers** and **Own + groups**, what that account would see today (its own, its groups' and the unassigned customers), its groups, and the trail of changes — see [Customer access](#customer-access) |
 | `/settings/mailboxes` | **Administrators only**: the mailboxes the CRM reads over IMAP — credentials stored encrypted, an IMAP and an SMTP endpoint per account, a health check that lists the folders and names the Sent folder, and the last mirror run. See [Mail](#mail) |
 | `/account/password` | Change your own password (forced prompt after an admin reset) |
@@ -1002,8 +1091,9 @@ the badge's default grey. Deleting a status never touches a customer
 status, and switching one off is the reversible alternative.
 
 `/settings/users` is **administrators only** (`verifyAdminPage()` 404s everyone else), and it is the one screen that
-needs no separate page per action: the list shows each account's role, its state — *Locked out* after five failed
-attempts, *No password* (`password_hash` NULL cannot sign in), *Must change password* — and when it last signed in,
+needs no separate page per action: the list gives each account's first name, surname and job title (what the
+signature prints), its role, its state — *Locked out* after five failed attempts, *No password*
+(`password_hash` NULL cannot sign in), *Must change password* — and when it last signed in,
 with **New user**, **Edit** and **Delete** all opening modals over the list. Two things an administrator does here
 are deliberately indirect, so nobody locks themselves out: the account you are signed in with cannot be deleted (its
 Delete button is disabled and `deleteUser` refuses the id anyway), and the **last** administrator can be neither
@@ -1165,11 +1255,14 @@ does to the folder.
 | `npm run db:migrate-documents` | Idempotently add real document uploads — `documents.original_name` / `description`, `document_expiry_date` as a `DATETIME`, the mark-for-delete pair (with their index and foreign key) and `document_deletion_log` (reads `scripts/sql/013_documents.sql`) |
 | `npm run db:migrate-mail` | Idempotently prepare the mailbox mirror — `exchange_mailboxes.protocol` / `imap_*` / `smtp_*` / `sent_folder` / `owner_user_id` / `visibility` / `sync_*` and the `mail_folders`, `mail_messages`, `mail_attachments` tables (reads `scripts/sql/014_mail_sync.sql`). Existing mailboxes keep working: the new columns default to the EWS settings they already had |
 | `npm run db:migrate-mail-trash` | Idempotently add the trash hold — `mail_messages.deleted_at` / `deleted_from_folder_id` / `deleted_by`, their index, and `mail_folders.synced_uid`, the watermark that stops a restored message (which arrives at the *top* of its folder) from telling the next sync everything underneath is done (reads `scripts/sql/015_mail_trash.sql`). Backfills the watermark for folders that predate it. **Run it before deploying the code** |
+| `npm run db:migrate-mail-signature` | Idempotently add `exchange_mailboxes.signature_html` — the signature each mailbox's mail carries, one `mediumtext` column, `NULL` until one is written on Settings → Mailboxes (reads `scripts/sql/018_mail_signature.sql`). Nothing else reads or writes it, so a deployment without a signature behaves exactly as before |
+| `npm run db:migrate-user-job-title` | Idempotently add `users.job_title` — the line the email signature prints under a name, one `varchar(120)` column, `NULL` until one is written on Settings → Users (reads `scripts/sql/019_user_job_title.sql`). **Run it before deploying the code**: sign-in selects the new column. A signature whose `{{job_title}}` has no value just leaves that line out |
+| `npm run db:migrate-user-names` | Idempotently add `users.first_name` / `users.last_name` — the two halves of a person's name, `varchar(80)` each, and then split every stored `name` into them (reads `scripts/sql/020_user_names.sql`). `users.name` stays and is written as first + last on every save, so every screen that shows a person in one cell reads it unchanged, while the email signature's `{{name}}` prints the two parts. **Run it before deploying the code**: sign-in selects both columns. A surname is optional — an account with only a first name prints that alone |
 | `npm run mail:check -- --host <server> --user <login>` | Prove one mailbox over IMAP without touching the database: prints the server's capabilities and sign-in mechanisms, every folder with its uidValidity/uidNext, and the folder a sent copy would be filed to. Password comes from `MAIL_CHECK_PASSWORD` (or `.env`) so it stays out of the shell history. `--port`, `--starttls` and `--no-verify-tls` are available |
 | `npm run mail:sync` | Mirror a mailbox into `mail_folders` / `mail_messages` / `mail_attachments` — INBOX only unless `--all-folders` or `--folder <path>` (repeatable). Every mail folder is *listed* in the rail whether or not it is copied, and Calendar, Contacts, Tasks, Notes, Journal, Outbox and the Sync Issues tree are skipped entirely (`lib/exchange/folder-kind.ts`); Deleted Items is listed but not copied unless `--with-trash`. Reads from the stored watermark forwards, so it is re-runnable at any frequency; `--full` re-reads from UID 1, `--limit <n>` takes the oldest n, `--no-snippets` skips the 12 kB per message that produces the preview, and `--dry-run` connects and reads without writing. It also reconciles: a message deleted or moved in Outlook is forgotten here (IMAP has no "this left the folder" notification, only the current list of UIDs), and a trash pointer past its 14-day hold — or whose message has left Deleted Items — is dropped. `--no-reconcile` turns that off. The sync itself never changes a flag (`BODY.PEEK`), though it does record `is_seen` on every row it reads — opening a message is what sets `\Seen`, in `lib/mail-read.ts` — and a folder that fails keeps its watermark so the next run retries it |
 | `npm run mail:listen` | Keep the mirror current *while mail arrives*: one IMAP `IDLE` session per mailbox, a run on every `exists` / `expunge` (INBOX + Sent Items, reconciled, after `--debounce` seconds), and a full sweep of every folder every `--interval` (default 300 s). `--once` sweeps each mailbox once and exits; `--mailbox`, `--max-runs`, `--stagger` and `--verbose` are covered in [The listener](#the-listener-npm-run-maillisten) |
-
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
+| `npm run db:migrate-custom-fields` | Idempotently create the administrator-defined field tables — `custom_fields`, `custom_field_options`, `custom_field_values` (reads `scripts/sql/017_custom_fields.sql`). Touches no existing row, so it is safe on a live database |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
 | `npm run db:backfill-vtiger` | Fill status/industry/addresses/assignment/admins from Vtiger (`--status`, `--industry`, `--addresses`, `--assignment`, `--admins`, `--dry-run`). Re-runnable, and the repair tool to run after `node migration_plan.js --reset=YES` recreates customers |
@@ -1303,16 +1396,17 @@ not stick — browse `https://crm.recman.com`.
 
 ### 5. Database
 
-Run the migrations in `scripts/sql/` order — `001` … `016` — against the deployed database. All of
-them are idempotent. `db:migrate-visibility` and `db:migrate-mail-trash` **must** run before the new
-code, because sign-in selects the column the first one adds:
+Run the migrations in `scripts/sql/` order — `001` … `020` — against the deployed database. All of
+them are idempotent. `db:migrate-visibility`, `db:migrate-mail-trash`, `db:migrate-user-job-title` and
+`db:migrate-user-names` **must** run before the new code, because sign-in selects the columns they add:
 
 ```powershell
 foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:migrate-catalogue',
                'db:migrate-quote-builder','db:migrate-quote-deletion','db:migrate-reports',
                'db:migrate-transport-bridge','db:migrate-visibility','db:migrate-campaigns',
                'db:migrate-exchange','db:migrate-webhook-id','db:migrate-documents',
-               'db:migrate-mail','db:migrate-mail-trash','db:migrate-mail-push') {
+               'db:migrate-mail','db:migrate-mail-trash','db:migrate-mail-push',
+               'db:migrate-mail-signature','db:migrate-user-job-title','db:migrate-user-names') {
   Write-Host "== $s"; npm run $s
 }
 npm run db:seed-lookups

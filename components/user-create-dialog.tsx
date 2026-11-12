@@ -7,8 +7,10 @@ import { Dialog } from '@/components/dialog';
 import { UserForm, type UserFormValues } from '@/components/user-form';
 
 const EMPTY_USER: UserFormValues = {
-  name: '',
+  firstName: '',
+  lastName: '',
   email: '',
+  jobTitle: '',
   isAdmin: false,
 };
 

@@ -2,6 +2,8 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { EmptyRow, SectionCard } from '@/components/customer-detail/section';
+import { CustomFieldValues } from '@/components/custom-fields/custom-field-values';
+import type { CustomFieldDefinition, CustomFieldValues as CustomFieldValueMap } from '@/lib/custom-fields';
 import { quoteCellText, quoteColumnHeading, quoteGreeting, quoteLayoutFromRow } from '@/lib/quote-layout';
 import type { QuoteDocument } from '@/lib/data/types';
 
@@ -42,7 +44,16 @@ function Wording({ label, value }: { label: string; value: string }) {
  * template says today. A text block stored empty shows the template fallback the document
  * would print in its place.
  */
-export function QuoteOverviewTab({ quote }: { quote: QuoteDocument }) {
+export function QuoteOverviewTab({
+  quote,
+  customFields = [],
+  customValues = {},
+}: {
+  quote: QuoteDocument;
+  /** The administrator-defined quote fields, and this quote's values for them. */
+  customFields?: CustomFieldDefinition[];
+  customValues?: CustomFieldValueMap;
+}) {
   const layout = quoteLayoutFromRow(quote.quote_type ?? { code: null, name: null });
   const siteAddress = (quote.site_address ?? '').trim();
   // A quote marked for deletion only opens for an administrator previewing it, which is
@@ -146,6 +157,14 @@ export function QuoteOverviewTab({ quote }: { quote: QuoteDocument }) {
           <Wording label="Terms & conditions" value={quote.terms_conditions ?? layout.terms} />
         </dl>
       </SectionCard>
+
+      {customFields.length > 0 ? (
+        <SectionCard title="Additional details">
+          <div className="px-5 py-4">
+            <CustomFieldValues fields={customFields} values={customValues} />
+          </div>
+        </SectionCard>
+      ) : null}
 
       <SectionCard title="Document">
         <div className="flex flex-wrap items-center gap-3 px-5 py-4">

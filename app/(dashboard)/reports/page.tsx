@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ReportBuilder } from '@/components/report-builder';
 import { ReportTable } from '@/components/report-table';
 import { verifySession } from '@/lib/auth/dal';
-import { getReportLookups, getSavedReport, listSavedReports, runReport } from '@/lib/data/reports';
+import { getReportLookups, getReportCustomFields, getSavedReport, listSavedReports, runReport } from '@/lib/data/reports';
 import { formatNumber } from '@/lib/format';
 import { reportModuleDefs } from '@/lib/report-fields';
 import {
@@ -62,9 +62,10 @@ export default async function ReportsPage({ searchParams }: PageProps) {
   const user = await verifySession();
   const params: RawParams = await searchParams;
 
-  const fromUrl = parseReportQuery(params, { isAdmin: user.isAdmin });
+  const extras = await getReportCustomFields();
+  const fromUrl = parseReportQuery(params, { isAdmin: user.isAdmin, extras });
   const saved = fromUrl.reportId ? await getSavedReport(fromUrl.reportId) : null;
-  const state = resolveReportState(fromUrl, saved, params, user.isAdmin);
+  const state = resolveReportState(fromUrl, saved, params, user.isAdmin, extras);
 
   const [result, lookups, savedReports] = await Promise.all([
     runReport(state),

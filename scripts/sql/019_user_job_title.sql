@@ -1,0 +1,24 @@
+-- 019_user_job_title.sql
+--
+-- The job title a person's email signature says under their name.
+--
+-- WHY IT LIVES ON `users`, NOT ON A MAILBOX
+--
+-- The signature *block* belongs to an address, which is why it is stored on
+-- `exchange_mailboxes` (018). What that block says about a person does not: the same person sends
+-- from a shared `accounts@` box and from their own, and the template resolves their name, title
+-- and address when a message is written (`lib/mail-signature.ts`). The title therefore belongs to
+-- the person, beside the name it sits under, and is read wherever a signature is resolved.
+--
+-- WHY NULL, AND WHY 120
+--
+-- NULL is "not filled in yet", not "": a screen can tell a title nobody has written from one
+-- somebody deliberately cleared, and `renderSignature()` drops the whole line rather than leaving
+-- an empty paragraph behind. `varchar(120)` takes "Group Transport Manager" and the longest real
+-- title this company uses with room to spare, and the form refuses anything longer -- so the
+-- column is a ceiling, not a target.
+--
+-- Applied by scripts/migrate-user-job-title.mjs (npm run db:migrate-user-job-title). Run it
+-- **before deploying the code**: sign-in selects the column.
+
+ALTER TABLE `users` ADD COLUMN `job_title` varchar(120) NULL AFTER `email`;

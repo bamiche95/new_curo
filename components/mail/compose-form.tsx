@@ -225,23 +225,8 @@ export function ComposeForm({
         ) : null}
 
         <div>
-          <span
-            id="compose-body-label"
-            className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
-          >
-            Message
-          </span>
-          <RichTextEditor
-            name="html"
-            value={html}
-            onChange={setHtml}
-            labelId="compose-body-label"
-            placeholder="Write your message…"
-            allowImages
-          />
-        </div>
 
-        <div className="space-y-2">
+            <div className="space-y-2">
           {originalFiles.length > 0 ? (
             <fieldset className="rounded-lg border border-zinc-200 px-2.5 py-2 dark:border-zinc-800">
               <legend className="px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -329,6 +314,24 @@ export function ComposeForm({
             </p>
           )}
         </div>
+          <span
+            id="compose-body-label"
+            className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
+          >
+            Message
+          </span>
+          
+          <RichTextEditor
+            name="html"
+            value={html}
+            onChange={setHtml}
+            labelId="compose-body-label"
+            placeholder="Write your message…"
+            allowImages
+          />
+        </div>
+
+      
       </div>
 
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-zinc-200 px-4 py-2.5 dark:border-zinc-800">

@@ -57,6 +57,16 @@ export type BaseQueryState<K extends string = string> = {
   sort: K;
   dir: 'asc' | 'desc';
   cols: K[];
+  /**
+   * Visible administrator-defined columns (`cf:<key>`), in the order they were chosen.
+   *
+   * They are kept apart from `cols` because `cols` is typed by the registry and these
+   * keys do not exist until an administrator creates a field. Both lists end up in the
+   * same `cols=` URL parameter and in the same picker.
+   */
+  customCols?: string[];
+  /** The administrator-defined column being sorted on, when one is. */
+  customSort?: string | null;
   page: number;
   size: number;
   /**
@@ -81,6 +91,13 @@ export const DEFAULT_PAGE_SIZE = 25;
 const FILTER_PREFIX = 'f.';
 const RANGE_PREFIX = 'n.';
 
+/** The prefix every administrator-defined column key carries. */
+export const CUSTOM_COLUMN_PREFIX = 'cf:';
+
+export function isCustomColumnKey(value: string): boolean {
+  return value.startsWith(CUSTOM_COLUMN_PREFIX) && value.length > CUSTOM_COLUMN_PREFIX.length;
+}
+
 function toArray(value: string | string[] | undefined): string[] {
   if (value === undefined) return [];
   return Array.isArray(value) ? value : [value];
@@ -95,7 +112,7 @@ export type TableQuery<K extends string> = {
   columnDef(key: K): BaseColumnDef<K>;
   /** The definition of an editable column, or `undefined` when the cell is read-only. */
   editableColumn(key: string): (BaseColumnDef<K> & { edit: ColumnEdit }) | undefined;
-  parse(params: RawParams): BaseQueryState<K>;
+  parse(params: RawParams, dynamicKeys?: Iterable<string>): BaseQueryState<K>;
   toSearchParams(state: BaseQueryState<K>): URLSearchParams;
   queryHref(state: BaseQueryState<K>): string;
   listReturnHref(state: BaseQueryState<K>): string;
@@ -153,14 +170,17 @@ export function createTableQuery<K extends string>(config: {
   }
 
   /** Parses URL search params (or FormData-style params) into table state. */
-  function parse(params: RawParams): BaseQueryState<K> {
+  function parse(params: RawParams, dynamicKeys: Iterable<string> = []): BaseQueryState<K> {
     const filters: Record<string, string[]> = {};
     const ranges: Record<string, { min?: number; max?: number }> = {};
+    /** The administrator-defined columns this table offers, so `cf:` keys can be trusted. */
+    const dynamic = new Set<string>(dynamicKeys);
+    const accepts = (key: string) => isColumnKey(key) || dynamic.has(key);
 
     for (const [rawKey, rawValue] of Object.entries(params)) {
       if (rawKey.startsWith(FILTER_PREFIX)) {
         const key = rawKey.slice(FILTER_PREFIX.length);
-        if (!isColumnKey(key)) continue;
+        if (!accepts(key)) continue;
         const values = toArray(rawValue)
           .map((value) => value.trim())
           .filter((value) => value !== '');
@@ -172,7 +192,7 @@ export function createTableQuery<K extends string>(config: {
         const parts = rawKey.split('.');
         const key = parts[1];
         const bound = parts[2];
-        if ((bound !== 'min' && bound !== 'max') || !key || !isColumnKey(key)) continue;
+        if ((bound !== 'min' && bound !== 'max') || !key || !accepts(key)) continue;
         const parsed = Number(toArray(rawValue)[0]);
         if (!Number.isFinite(parsed)) continue;
         ranges[key] = { ...ranges[key], [bound]: parsed };
@@ -191,12 +211,24 @@ export function createTableQuery<K extends string>(config: {
     }
 
     const sortParam = toArray(params.sort)[0] ?? '';
-    const sort: K = sortableKeys.has(sortParam) && isColumnKey(sortParam) ? sortParam : defaultSort;
+    const dynamicSort = dynamic.has(sortParam) && isCustomColumnKey(sortParam);
+    const sort: K =
+      !dynamicSort && sortableKeys.has(sortParam) && isColumnKey(sortParam) ? sortParam : defaultSort;
     const dir: 'asc' | 'desc' = toArray(params.dir)[0] === 'desc' ? 'desc' : 'asc';
 
     const colsParam = toArray(params.cols)[0];
     const requestedCols = (colsParam ? colsParam.split(',') : []).filter(isColumnKey);
-    const cols = requestedCols.length > 0 ? Array.from(new Set(requestedCols)) : [...defaultColumns];
+    const requestedCustom = (colsParam ? colsParam.split(',') : []).filter(
+      (key) => dynamic.has(key) && isCustomColumnKey(key)
+    );
+    const cols =
+      requestedCols.length > 0 || requestedCustom.length > 0
+        ? Array.from(new Set(requestedCols))
+        : [...defaultColumns];
+    const customCols =
+      requestedCols.length > 0 || requestedCustom.length > 0
+        ? Array.from(new Set(requestedCustom))
+        : [...dynamic];
 
     const pageParam = Number.parseInt(toArray(params.page)[0] ?? '', 10);
     const sizeParam = Number.parseInt(toArray(params.size)[0] ?? '', 10);
@@ -211,6 +243,8 @@ export function createTableQuery<K extends string>(config: {
       sort,
       dir,
       cols,
+      customCols,
+      customSort: dynamicSort ? sortParam : null,
       page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
       size: (PAGE_SIZES as readonly number[]).includes(sizeParam) ? sizeParam : DEFAULT_PAGE_SIZE,
       viewId: viewParam.length > 0 ? viewParam[0] : null,
@@ -236,9 +270,11 @@ export function createTableQuery<K extends string>(config: {
     // the view's descending sort came straight back. The empty `''` marker is the
     // unsaved table, not a view, so it does not need its sort pinned.
     const pinSort = Boolean(state.viewId);
-    if (pinSort || state.sort !== defaultSort) params.set('sort', state.sort);
+    const sortKey = state.customSort ?? state.sort;
+    if (pinSort || sortKey !== defaultSort) params.set('sort', sortKey);
     if (pinSort || state.dir !== 'asc') params.set('dir', state.dir);
-    if (state.cols.join(',') !== defaultColumns.join(',')) params.set('cols', state.cols.join(','));
+    const selectedCols = [...state.cols, ...(state.customCols ?? [])];
+    if (selectedCols.join(',') !== defaultColumns.join(',')) params.set('cols', selectedCols.join(','));
     if (state.page > 1) params.set('page', String(state.page));
     if (state.size !== DEFAULT_PAGE_SIZE) params.set('size', String(state.size));
     // `view=` (empty) is meaningful, so it is written rather than skipped: the
@@ -308,8 +344,13 @@ export function createTableQuery<K extends string>(config: {
     const has = (key: string) => params[key] !== undefined;
     const hasFilters = Object.keys(params).some((key) => key.startsWith('f.') || key.startsWith('n.'));
     const viewCols = view.columns.filter(isColumnKey);
+    const viewCustomCols = view.columns.filter(isCustomColumnKey);
     const viewSortKey =
       view.sort && sortableKeys.has(view.sort.key) && isColumnKey(view.sort.key) ? view.sort.key : null;
+    const viewCustomSort = view.sort && isCustomColumnKey(view.sort.key) ? view.sort.key : null;
+    // A view that stored columns chose them, even if that choice was base columns only:
+    // a field created afterwards must not appear in a table somebody had already tuned.
+    const viewChoseColumns = view.columns.length > 0;
 
     return {
       ...base,
@@ -317,7 +358,13 @@ export function createTableQuery<K extends string>(config: {
       filters: hasFilters ? base.filters : view.filters,
       ranges: hasFilters ? base.ranges : view.ranges,
       cols: has('cols') ? base.cols : viewCols.length > 0 ? viewCols : base.cols,
+      customCols: has('cols')
+        ? base.customCols
+        : viewChoseColumns
+          ? viewCustomCols
+          : base.customCols,
       sort: has('sort') ? base.sort : (viewSortKey ?? base.sort),
+      customSort: has('sort') ? base.customSort : (viewCustomSort ?? base.customSort),
       dir: has('dir') ? base.dir : view.sort ? (view.sort.dir === 'desc' ? 'desc' : 'asc') : base.dir,
       size: has('size')
         ? base.size

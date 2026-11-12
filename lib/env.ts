@@ -86,6 +86,38 @@ export function mailSyncToken(): string | null {
 }
 
 /**
+ * Where the application reaches itself, for the one internal fetch it makes.
+ *
+ * A quote email carries the quote as a PDF, and the PDF is the print route rendered by a headless
+ * browser. That browser has to fetch `/quotes/<id>/print` from this same process, with the
+ * signed-in person's own cookie — so it needs an address, and the public one (`APP_URL`) is the
+ * wrong address for it: behind a reverse proxy the request would leave the machine, re-enter
+ * through IIS and land back here, and a proxy that rewrites `Host` would make the app's own
+ * cookie rules disagree with it. The loopback address never leaves the box.
+ *
+ * The default matches how this deployment runs: the transport bridge keeps port 3000 and the CRM
+ * runs on 3001 (`TRANSPORT_API_URL` in `.env.example` says the same).
+ */
+export function appInternalOrigin(): string {
+  const value = process.env.APP_INTERNAL_ORIGIN;
+  if (value && value.trim() !== '') return value.trim().replace(/\/+$/, '');
+  return `http://127.0.0.1:${process.env.PORT ?? 3001}`;
+}
+
+/**
+ * The Chromium-family browser that prints a quote to PDF, or `null` when none was found.
+ *
+ * `QUOTE_PDF_BROWSER` wins when it is set, because the one thing this cannot guess is where an
+ * administrator installed Edge. The candidates below are the usual places on Windows and on the
+ * Linux images a deployment might use; the caller reports the missing browser as a sentence
+ * rather than crashing, and `lib/quote-pdf` is the only thing that reads this.
+ */
+export function quotePdfBrowser(): string | null {
+  const configured = process.env.QUOTE_PDF_BROWSER;
+  return configured && configured.trim() !== '' ? configured.trim() : null;
+}
+
+/**
  * How long a folder may sit unvisited before opening it in /mail syncs it first.
  *
  * Zero would sync on every render, including every click in the message list — the mirror is

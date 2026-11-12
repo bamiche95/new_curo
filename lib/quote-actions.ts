@@ -14,6 +14,8 @@ import {
   type QuoteInput,
 } from '@/lib/data/quotes';
 import type { CatalogueItemOption, QuoteCustomerContext } from '@/lib/data/types';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
+import { readCustomFieldFormValues } from '@/lib/custom-fields';
 import { fromParam, withFrom } from '@/lib/return-to';
 
 /**
@@ -27,7 +29,7 @@ export type QuoteFormState = {
   field?: string;
 };
 
-function readQuoteForm(formData: FormData): QuoteInput {
+async function readQuoteForm(formData: FormData): Promise<QuoteInput> {
   const value = (field: string) => String(formData.get(field) ?? '');
 
   return {
@@ -47,6 +49,7 @@ function readQuoteForm(formData: FormData): QuoteInput {
     amount: value('amount'),
     // Untrusted JSON: the data layer parses and normalises it against the layout.
     lines: value('lines'),
+    customValues: readCustomFieldFormValues(await getActiveCustomFields('quote'), formData),
   };
 }
 
@@ -63,7 +66,7 @@ export async function createQuoteAction(
   _previous: QuoteFormState,
   formData: FormData
 ): Promise<QuoteFormState> {
-  const input = readQuoteForm(formData);
+  const input = await readQuoteForm(formData);
   const result = await createQuote(input);
 
   if (!result.ok) return { error: result.error, field: result.field };
@@ -90,7 +93,7 @@ export async function updateQuoteAction(
   formData: FormData
 ): Promise<QuoteFormState> {
   const quoteId = String(formData.get('id') ?? '');
-  const input = readQuoteForm(formData);
+  const input = await readQuoteForm(formData);
   const result = await updateQuote(quoteId, input);
 
   if (!result.ok) return { error: result.error, field: result.field };

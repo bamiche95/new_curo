@@ -23,6 +23,9 @@ export type SettingsOverview = {
   assignmentGroups: number;
   users: number;
   admins: number;
+  /** Administrator-defined fields across customers, contacts and quotes. */
+  customFields: number;
+  customFieldsInactive: number;
 };
 
 /** One card per area: how many values each one holds today. */
@@ -39,6 +42,8 @@ export async function getSettingsOverview(): Promise<SettingsOverview> {
     assignment_groups: number;
     users: number;
     admins: number;
+    custom_fields: number;
+    custom_fields_inactive: number;
   }>(`SELECT (SELECT COUNT(*) FROM industries) AS industries,
              (SELECT COUNT(*) FROM industries WHERE is_active = 0) AS industries_inactive,
              (SELECT COUNT(*) FROM customer_id_statuses) AS statuses,
@@ -47,7 +52,9 @@ export async function getSettingsOverview(): Promise<SettingsOverview> {
              (SELECT COUNT(*) FROM services) AS services,
              (SELECT COUNT(*) FROM assignment_groups) AS assignment_groups,
              (SELECT COUNT(*) FROM users) AS users,
-             (SELECT COUNT(*) FROM users WHERE is_admin = 1) AS admins`);
+             (SELECT COUNT(*) FROM users WHERE is_admin = 1) AS admins,
+             (SELECT COUNT(*) FROM custom_fields) AS custom_fields,
+             (SELECT COUNT(*) FROM custom_fields WHERE is_active = 0) AS custom_fields_inactive`);
 
   return {
     industries: Number(row?.industries ?? 0),
@@ -59,5 +66,7 @@ export async function getSettingsOverview(): Promise<SettingsOverview> {
     assignmentGroups: Number(row?.assignment_groups ?? 0),
     users: Number(row?.users ?? 0),
     admins: Number(row?.admins ?? 0),
+    customFields: Number(row?.custom_fields ?? 0),
+    customFieldsInactive: Number(row?.custom_fields_inactive ?? 0),
   };
 }

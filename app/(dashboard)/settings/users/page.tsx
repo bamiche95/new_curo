@@ -31,8 +31,10 @@ export default async function UsersPage() {
           </Link>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Users</h1>
           <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Everyone who can sign in. A password set here is temporary — the account is asked to choose its own at the
-            next sign-in, and setting one signs it out everywhere.
+            Everyone who can sign in. A password set here is temporary — the account is asked to
+            choose its own at the next sign-in, and setting one signs it out everywhere. The first
+            name and surname are what their email signature prints, with the job title underneath;
+            leaving the job title blank leaves that line out.
           </p>
         </div>
 

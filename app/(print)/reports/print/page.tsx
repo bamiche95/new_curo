@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { ReportPrintToolbar } from '@/components/report-print-toolbar';
 import { ReportTable } from '@/components/report-table';
 import { verifySession } from '@/lib/auth/dal';
-import { getReportLookups, getSavedReport, runReportExport } from '@/lib/data/reports';
+import { getReportLookups, getReportCustomFields, getSavedReport, runReportExport } from '@/lib/data/reports';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { reportHiddenRules, type ReportLookupKey } from '@/lib/report-fields';
 import {
@@ -39,9 +39,10 @@ export default async function ReportPrintPage({ searchParams }: PageProps) {
   const user = await verifySession();
   const params: RawParams = await searchParams;
 
-  const fromUrl = parseReportQuery(params, { isAdmin: user.isAdmin });
+  const extras = await getReportCustomFields();
+  const fromUrl = parseReportQuery(params, { isAdmin: user.isAdmin, extras });
   const saved = fromUrl.reportId ? await getSavedReport(fromUrl.reportId) : null;
-  const state = resolveReportState(fromUrl, saved, params, user.isAdmin);
+  const state = resolveReportState(fromUrl, saved, params, user.isAdmin, extras);
 
   const [report, lookups] = await Promise.all([runReportExport(state), getReportLookups()]);
 
@@ -54,7 +55,9 @@ export default async function ReportPrintPage({ searchParams }: PageProps) {
 
   // The filters are written out in full: a printout has to explain itself, because the
   // person reading it cannot see the builder's panel.
-  const filterLines = state.filters.map((filter) => describeReportFilter(filter, state, optionName));
+  const filterLines = state.filters.map((filter) =>
+    describeReportFilter(filter, state, optionName, state.extras)
+  );
 
   for (const rule of reportHiddenRules(state)) {
     if (state[rule.flag]) filterLines.push(`Including ${rule.label}`);

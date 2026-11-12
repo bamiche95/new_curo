@@ -11,8 +11,10 @@ import { createQuoteColumns } from '@/components/quote-table/columns';
 import { ColumnFilterField, ColumnPicker } from '@/components/table/filters';
 import { listTableFeatures } from '@/components/table/table-config';
 import { deleteQuotesAction, requestQuoteDeletionAction } from '@/lib/quote-actions';
+import type { CustomFieldColumn, CustomFieldColumnOption } from '@/lib/custom-fields';
 import type { QuoteFilterOption, QuoteTableRow } from '@/lib/data/types';
 import { formatNumber } from '@/lib/format';
+import type { BaseColumnDef } from '@/lib/table-query';
 import {
   DEFAULT_COLUMNS,
   PAGE_SIZES,
@@ -47,12 +49,17 @@ type Props = {
   isAdmin: boolean;
   /** How many quotes are waiting for an administrator's decision. */
   awaiting: number;
+  /** The administrator-defined columns this table offers, in configured order. */
+  customColumns?: CustomFieldColumn[];
   /**
    * Shown under the empty state when the reader's customer scope is narrowed: quotes
    * follow their customer, so an access cut looks exactly like having no quotes.
    */
   emptyStateHint?: string;
 };
+
+/** One column's header/filter metadata, built-in or administrator-defined. */
+type ColumnLike = BaseColumnDef<string> & { options?: CustomFieldColumnOption[] };
 
 /**
  * The quotes table — the contacts table's read-only sibling, with one write.
@@ -74,6 +81,7 @@ export function QuotesTable({
   statuses,
   isAdmin,
   awaiting,
+  customColumns = [],
   emptyStateHint,
 }: Props) {
   const router = useRouter();
@@ -95,13 +103,54 @@ export function QuotesTable({
   });
   const rowSelection = selection.signature === rowSignature ? selection.ids : NO_SELECTION;
 
+  const customByKey = useMemo(
+    () => new Map(customColumns.map((column) => [column.key, column])),
+    [customColumns]
+  );
+  const visibleCustom = state.customCols ?? [];
+
   const visibility = useMemo(
     () =>
-      Object.fromEntries(
-        QUOTE_COLUMNS.map((column) => [column.key, state.cols.includes(column.key)])
-      ) as Record<string, boolean>,
-    [state.cols]
+      Object.fromEntries([
+        ...QUOTE_COLUMNS.map((column) => [column.key, state.cols.includes(column.key)]),
+        ...customColumns.map((column) => [column.key, (state.customCols ?? []).includes(column.key)]),
+      ]) as Record<string, boolean>,
+    [state.cols, state.customCols, customColumns]
   );
+
+  const pickerColumns = useMemo<BaseColumnDef<string>[]>(
+    () => [
+      ...QUOTE_COLUMNS.map((column) => ({ ...column })),
+      ...customColumns.map((column) => ({
+        key: column.key,
+        label: column.label,
+        filter: column.filter,
+        defaultVisible: false,
+        sortable: true,
+        emptyLabel: column.emptyLabel,
+      })),
+    ],
+    [customColumns]
+  );
+
+  const definitionFor = (key: string): ColumnLike => {
+    const custom = customByKey.get(key);
+    if (custom) {
+      return {
+        key: custom.key,
+        label: custom.label,
+        filter: custom.filter,
+        defaultVisible: false,
+        sortable: true,
+        emptyLabel: custom.emptyLabel,
+        options: custom.options,
+      };
+    }
+    return columnDef(key as QuoteColumnKey);
+  };
+
+  const visibleCount = state.cols.length + visibleCustom.length;
+  const columnCount = QUOTE_COLUMNS.length + customColumns.length;
 
   /**
    * Every row hands this table's own URL to the record it opens as `from=`, so that
@@ -110,7 +159,10 @@ export function QuotesTable({
    * reference, and a string is a stable memo dependency.
    */
   const listHref = listReturnHref(state);
-  const columns = useMemo(() => createQuoteColumns(listHref), [listHref]);
+  const columns = useMemo(
+    () => createQuoteColumns(listHref, customColumns),
+    [listHref, customColumns]
+  );
 
   /** Every change re-runs the server query; the URL remains the source of truth. */
   const apply = (patch: Partial<QuoteQueryState>) => {
@@ -195,20 +247,35 @@ export function QuotesTable({
               aria-expanded={openColumns}
               onClick={() => setOpenColumns((open) => !open)}
             >
-              Columns ({state.cols.length}/{QUOTE_COLUMNS.length})
+              Columns ({visibleCount}/{columnCount})
             </button>
             {openColumns ? (
               <div className="absolute right-0 z-40 mt-1 w-56 rounded-lg border border-zinc-200 bg-white p-3 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
                 <ColumnPicker
-                  columns={QUOTE_COLUMNS}
+                  columns={pickerColumns}
                   visible={visibility}
                   onToggle={(key, next) => {
+                    if (customByKey.has(key)) {
+                      const custom = next
+                        ? [...visibleCustom, key]
+                        : visibleCustom.filter((item) => item !== key);
+                      if (state.cols.length + custom.length === 0) return;
+                      apply({ customCols: custom });
+                      return;
+                    }
+
                     const cols = next
-                      ? [...state.cols, key]
+                      ? [...state.cols, key as QuoteColumnKey]
                       : state.cols.filter((item) => item !== key);
-                    apply({ cols: cols.length > 0 ? cols : [...DEFAULT_COLUMNS] });
+                    if (cols.length + visibleCustom.length === 0) return;
+                    apply({ cols });
                   }}
-                  onReset={() => apply({ cols: [...DEFAULT_COLUMNS] })}
+                  onReset={() =>
+                    apply({
+                      cols: [...DEFAULT_COLUMNS],
+                      customCols: customColumns.map((column) => column.key),
+                    })
+                  }
                 />
               </div>
             ) : null}
@@ -271,9 +338,9 @@ export function QuotesTable({
 
           <Form action="/quotes" scroll={false}>
             {/* Sort, columns and page size survive a search. */}
-            <input type="hidden" name="sort" value={state.sort} />
+            <input type="hidden" name="sort" value={state.customSort ?? state.sort} />
             <input type="hidden" name="dir" value={state.dir} />
-            <input type="hidden" name="cols" value={state.cols.join(',')} />
+            <input type="hidden" name="cols" value={[...state.cols, ...visibleCustom].join(',')} />
             <input type="hidden" name="size" value={state.size} />
 
             <table className="crm-data-table w-full border-collapse text-left text-sm">
@@ -298,9 +365,10 @@ export function QuotesTable({
                       />
                     </th>
                     {headerGroup.headers.map((header) => {
-                      const key = header.column.id as QuoteColumnKey;
-                      const definition = columnDef(key);
-                      const sorted = state.sort === key;
+                      const key = header.column.id;
+                      const definition = definitionFor(key);
+                      const sorted = state.customSort ? state.customSort === key : state.sort === key;
+                      const custom = customByKey.has(key);
 
                       return (
                         <th
@@ -319,7 +387,14 @@ export function QuotesTable({
                               type="button"
                               title={`Sort by ${definition.label}`}
                               className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-50"
-                              onClick={() => apply({ sort: key, dir: sorted && state.dir === 'asc' ? 'desc' : 'asc' })}
+                              onClick={() =>
+                                apply({
+                                  ...(custom
+                                    ? { customSort: key }
+                                    : { sort: key as QuoteColumnKey, customSort: null }),
+                                  dir: sorted && state.dir === 'asc' ? 'desc' : 'asc',
+                                })
+                              }
                             >
                               {definition.label}
                               {sorted ? <span aria-hidden>{state.dir === 'asc' ? '▲' : '▼'}</span> : null}
@@ -336,8 +411,8 @@ export function QuotesTable({
                 <tr>
                   <th className="sticky top-10 z-10 border-b border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900" />
                   {table.getVisibleLeafColumns().map((column) => {
-                    const key = column.id as QuoteColumnKey;
-                    const definition = columnDef(key);
+                    const key = column.id;
+                    const definition = definitionFor(key);
 
                     return (
                       <th
@@ -348,7 +423,10 @@ export function QuotesTable({
                           column={definition}
                           values={state.filters[key] ?? []}
                           range={state.ranges[key] ?? {}}
-                          options={key === 'quote_type' ? types : key === 'status' ? statuses : []}
+                          options={
+                            definition.options ??
+                            (key === 'quote_type' ? types : key === 'status' ? statuses : [])
+                          }
                         />
                       </th>
                     );
@@ -373,7 +451,7 @@ export function QuotesTable({
                 {table.getRowModel().rows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={state.cols.length + 2}
+                      colSpan={visibleCount + 2}
                       className="px-4 py-12 text-center text-zinc-500 dark:text-zinc-400"
                     >
                       {total === 0 ? 'No quotes yet.' : 'No quotes match these filters.'}
@@ -408,7 +486,7 @@ export function QuotesTable({
                           <td
                             key={cell.id}
                             className={`px-4 py-3 text-zinc-600 dark:text-zinc-400 ${
-                              columnDef(cell.column.id as QuoteColumnKey).align === 'right' ? 'text-right' : ''
+                              definitionFor(cell.column.id).align === 'right' ? 'text-right' : ''
                             }`}
                           >
                             <table.FlexRender cell={cell} />

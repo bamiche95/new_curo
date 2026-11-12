@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 
 import { getCurrentUser } from '@/lib/auth/dal';
-import { runReportExport } from '@/lib/data/reports';
+import { getReportCustomFields, runReportExport } from '@/lib/data/reports';
 import { buildReportCsv, reportCsvFileName } from '@/lib/report-csv';
 import { parseReportQuery } from '@/lib/report-query';
 import type { RawParams } from '@/lib/table-query';
@@ -34,7 +34,8 @@ export async function GET(request: NextRequest) {
     else params[key] = [existing, value];
   }
 
-  const state = parseReportQuery(params, { isAdmin: user.isAdmin });
+  const extras = await getReportCustomFields();
+  const state = parseReportQuery(params, { isAdmin: user.isAdmin, extras });
   const report = await runReportExport(state);
   const csv = buildReportCsv(report.columns, report.rows);
 

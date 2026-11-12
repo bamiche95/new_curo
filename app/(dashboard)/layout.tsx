@@ -20,7 +20,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
 
   return (
     <AppShell
-      user={{ name: user.name, email: user.email, isAdmin: user.isAdmin }}
+      user={{  email: user.email, isAdmin: user.isAdmin, first_name: user.firstName, last_name: user.lastName, job_title: user.jobTitle }}
       mustChangePassword={user.mustChangePassword}
     >
       {children}

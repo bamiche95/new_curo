@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 
 import type { ListTableFeatureSet } from '@/components/table/table-config';
 import { CONTACT_COLUMNS, type ContactColumnKey } from '@/lib/contact-query';
+import { describeCustomFieldValue, type CustomFieldColumn } from '@/lib/custom-fields';
 import type { ContactTableRow } from '@/lib/data/types';
 import { contactName } from '@/lib/mentions';
 import { withFrom } from '@/lib/return-to';
@@ -74,12 +75,27 @@ const ACCESSORS: Record<ContactColumnKey, keyof ContactTableRow> = {
  * memoises on that string, which keeps the reference stable for TanStack Table v9.
  */
 export function createContactColumns(
-  listHref: string
+  listHref: string,
+  customColumns: CustomFieldColumn[] = []
 ): ColumnDef<ListTableFeatureSet, ContactTableRow>[] {
-  return CONTACT_COLUMNS.map((column) => ({
+  const base: ColumnDef<ListTableFeatureSet, ContactTableRow>[] = CONTACT_COLUMNS.map((column) => ({
     id: column.key,
     accessorFn: (row: ContactTableRow) => row[ACCESSORS[column.key]],
     header: column.label,
     cell: (context) => CELLS[column.key](context.row.original, listHref),
   }));
+
+  // Administrator-defined columns, read-only like the rest of this table.
+  const custom: ColumnDef<ListTableFeatureSet, ContactTableRow>[] = customColumns.map((column) => ({
+    id: column.key,
+    accessorFn: (row: ContactTableRow) =>
+      describeCustomFieldValue(column.field, row.custom?.[column.field.key]),
+    header: column.label,
+    cell: (context) => {
+      const text = describeCustomFieldValue(column.field, context.row.original.custom?.[column.field.key]);
+      return text === '' ? <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span> : text;
+    },
+  }));
+
+  return [...base, ...custom];
 }

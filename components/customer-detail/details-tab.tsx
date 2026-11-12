@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { IndustryBadge, Pill, StatusBadge } from '@/components/badges';
+import { CustomFieldValues } from '@/components/custom-fields/custom-field-values';
 import { EditableCell } from '@/components/customer-table/editable-cell';
 import { EmptyRow, SectionCard } from '@/components/customer-detail/section';
 import {
@@ -11,6 +12,7 @@ import {
   type CustomerColumnKey,
 } from '@/lib/customer-query';
 import type { AddressRow, CustomerDetail, LookupOption } from '@/lib/data/types';
+import type { CustomFieldDefinition, CustomFieldValues as CustomFieldValueMap } from '@/lib/custom-fields';
 
 type OptionLists = { statuses: LookupOption[]; industries: LookupOption[]; owners: LookupOption[] };
 
@@ -118,12 +120,17 @@ export function DetailsTab({
   statuses,
   industries,
   owners,
+  customFields = [],
+  customValues = {},
 }: {
   customer: CustomerDetail;
   addresses: AddressRow[];
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /** The administrator-defined fields, and this customer's values for them. */
+  customFields?: CustomFieldDefinition[];
+  customValues?: CustomFieldValueMap;
 }) {
   const lists: OptionLists = { statuses, industries, owners };
 
@@ -143,6 +150,14 @@ export function DetailsTab({
           ) : null}
         </SectionCard>
       ))}
+
+      {customFields.length > 0 ? (
+        <SectionCard title="Additional details">
+          <div className="px-5 py-4">
+            <CustomFieldValues fields={customFields} values={customValues} />
+          </div>
+        </SectionCard>
+      ) : null}
 
       <SectionCard title="Addresses" count={addresses.length}>
         {addresses.length === 0 ? (

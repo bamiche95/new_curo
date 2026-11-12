@@ -12,17 +12,30 @@ const inputClasses =
   'crm-input-control mt-1 w-full rounded-lg border px-3 py-2 text-sm outline-none transition';
 const errorInputClasses = 'border-red-400 dark:border-red-700';
 
-const NAME_MAX_LENGTH = 255;
+const NAME_PART_MAX_LENGTH = 80;
 const EMAIL_MAX_LENGTH = 255;
+/** Matches `varchar(120)` in `scripts/sql/019_user_job_title.sql`. */
+const JOB_TITLE_MAX_LENGTH = 120;
 
-/** The values the form starts from. The password field is never pre-filled. */
+/**
+ * The values the form starts from. The password field is never pre-filled.
+ *
+ * The name is two fields rather than one because the company signature prints "first last": the
+ * account's single `name` column is composed from them when the form is saved.
+ */
 export type UserFormValues = {
-  name: string;
+  firstName: string;
+  lastName: string;
   email: string;
+  jobTitle: string;
   isAdmin: boolean;
 };
 
-function getValue(name: 'name' | 'email', values: UserFormValues, state: UserFormState): string {
+function getValue(
+  name: 'firstName' | 'lastName' | 'email' | 'jobTitle',
+  values: UserFormValues,
+  state: UserFormState
+): string {
   return state.values?.[name] ?? values[name] ?? '';
 }
 
@@ -34,6 +47,11 @@ function getValue(name: 'name' | 'email', values: UserFormValues, state: UserFor
  * field always starts empty — and is never echoed back on a rejected submit — so
  * what an administrator types here stays a *temporary* password: the account is
  * flagged to choose its own at the next sign-in.
+ *
+ * The name is asked for in two parts because that is how the company email signature prints it —
+ * first name, then surname — and the account's single `name` column is composed from them. The job
+ * title sits under them in that same signature (`lib/mail-signature`), so it is filled in here
+ * rather than in a signature per person; blank is allowed and leaves that line out.
  */
 export function UserForm({
   mode,
@@ -79,20 +97,43 @@ export function UserForm({
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Account</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
-            <label className={labelClasses} htmlFor="name">
-              Name
+            <label className={labelClasses} htmlFor="firstName">
+              First name
               <span className="text-red-600 dark:text-red-400"> *</span>
             </label>
             <input
-              id="name"
-              name="name"
+              id="firstName"
+              name="firstName"
               type="text"
-              defaultValue={getValue('name', values, state)}
-              maxLength={NAME_MAX_LENGTH}
+              defaultValue={getValue('firstName', values, state)}
+              maxLength={NAME_PART_MAX_LENGTH}
               required
-              aria-invalid={state.field === 'name' || undefined}
-              className={`${inputClasses} ${state.field === 'name' ? errorInputClasses : ''}`}
+              autoComplete="given-name"
+              aria-invalid={state.field === 'firstName' || undefined}
+              className={`${inputClasses} ${state.field === 'firstName' ? errorInputClasses : ''}`}
             />
+            <p className={hintClasses}>
+              Their signature prints the first name and surname together, in that order.
+            </p>
+          </div>
+
+          <div>
+            <label className={labelClasses} htmlFor="lastName">
+              Last name
+            </label>
+            <input
+              id="lastName"
+              name="lastName"
+              type="text"
+              defaultValue={getValue('lastName', values, state)}
+              maxLength={NAME_PART_MAX_LENGTH}
+              autoComplete="family-name"
+              aria-invalid={state.field === 'lastName' || undefined}
+              className={`${inputClasses} ${state.field === 'lastName' ? errorInputClasses : ''}`}
+            />
+            <p className={hintClasses}>
+              Optional — with no surname their signature prints the first name alone.
+            </p>
           </div>
 
           <div>
@@ -112,6 +153,25 @@ export function UserForm({
               className={`${inputClasses} ${state.field === 'email' ? errorInputClasses : ''}`}
             />
             <p className={hintClasses}>This is the address they sign in with.</p>
+          </div>
+
+          <div>
+            <label className={labelClasses} htmlFor="jobTitle">
+              Job title
+            </label>
+            <input
+              id="jobTitle"
+              name="jobTitle"
+              type="text"
+              defaultValue={getValue('jobTitle', values, state)}
+              maxLength={JOB_TITLE_MAX_LENGTH}
+              aria-invalid={state.field === 'jobTitle' || undefined}
+              className={`${inputClasses} ${state.field === 'jobTitle' ? errorInputClasses : ''}`}
+            />
+            <p className={hintClasses}>
+              Printed under their name in the company email signature. Leave it blank and that line
+              is left out.
+            </p>
           </div>
 
           <div className="sm:col-span-2">

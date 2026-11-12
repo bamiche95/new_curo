@@ -8,6 +8,8 @@ import {
   updateCustomerAction,
   type CustomerFormState,
 } from '@/lib/customer-actions';
+import { CustomFieldInputs } from '@/components/custom-fields/custom-field-inputs';
+import type { CustomFieldDefinition } from '@/lib/custom-fields';
 import type { LookupOption } from '@/lib/data/types';
 import { withFrom } from '@/lib/return-to';
 
@@ -145,6 +147,8 @@ export function CustomerForm({
   statuses,
   industries,
   owners,
+  customFields = [],
+  customValues,
   from = '',
 }: {
   mode: 'create' | 'edit';
@@ -153,6 +157,10 @@ export function CustomerForm({
   statuses: LookupOption[];
   industries: LookupOption[];
   owners: LookupOption[];
+  /** The administrator-defined fields shown under the address block. */
+  customFields?: CustomFieldDefinition[];
+  /** Their opening values, keyed by field key (edit), or undefined to use the defaults. */
+  customValues?: Record<string, string | string[]>;
   /** The table this record was opened from, so Cancel hands it back (see `lib/return-to.ts`). */
   from?: string;
 }) {
@@ -208,6 +216,8 @@ export function CustomerForm({
           <Field name="country" label="Country" values={values} state={state} maxLength={100} />
         </div>
       </section>
+
+      <CustomFieldInputs fields={customFields} values={customValues} invalidField={state.field} />
 
       <div className="flex flex-wrap items-center gap-3">
         <button

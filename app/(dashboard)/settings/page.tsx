@@ -69,6 +69,17 @@ export default async function SettingsPage() {
       href: '/settings/customer-statuses',
     },
     {
+      title: 'Custom fields',
+      description:
+        'Your own fields on customers, contacts and quotes — on the forms, the tables, the record pages and the reports.',
+      stat:
+        overview.customFieldsInactive > 0
+          ? `${formatNumber(overview.customFields)} fields · ${formatNumber(overview.customFieldsInactive)} switched off`
+          : `${formatNumber(overview.customFields)} fields`,
+      href: '/settings/custom-fields',
+      adminOnly: true,
+    },
+    {
       title: 'Quote types',
       description: 'The types available when a quote is raised against a customer.',
       stat: `${formatNumber(overview.quoteTypes)} types`,

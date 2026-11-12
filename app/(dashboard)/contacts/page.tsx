@@ -4,6 +4,8 @@ import { ContactsTable } from '@/components/contact-table/contacts-table';
 import { CustomerScopeNotice } from '@/components/customer-scope-notice';
 import { parseContactQuery, type RawParams } from '@/lib/contact-query';
 import { listContacts } from '@/lib/data/contacts';
+import { getActiveCustomFields } from '@/lib/data/custom-fields';
+import { customFieldColumns } from '@/lib/custom-fields';
 import { getCustomerScopeSummary, scopeEmptyStateHint } from '@/lib/data/scope-summary';
 
 export const metadata: Metadata = {
@@ -23,7 +25,11 @@ export default async function ContactsPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const params = (await searchParams) as RawParams;
-  const state = parseContactQuery(params);
+  const customColumns = customFieldColumns(await getActiveCustomFields('contact'));
+  const state = parseContactQuery(
+    params,
+    customColumns.map((column) => column.key)
+  );
   const [result, scopeSummary] = await Promise.all([listContacts(state), getCustomerScopeSummary()]);
 
   return (
@@ -44,6 +50,7 @@ export default async function ContactsPage({
         page={result.page}
         pageCount={result.pageCount}
         state={state}
+        customColumns={customColumns}
         emptyStateHint={scopeEmptyStateHint(scopeSummary)}
       />
     </div>

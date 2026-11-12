@@ -4,11 +4,19 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
 import { Pill, QuoteNoBadge } from '@/components/badges';
+import { EmailQuoteButton } from '@/components/quote-detail/email-quote-dialog';
 import { QuoteOverviewTab } from '@/components/quote-detail/overview-tab';
 import { QuoteTabs, quoteTabKey } from '@/components/quote-detail/tabs';
 import { QuoteUpdatesTab } from '@/components/quote-detail/updates-tab';
 import { verifySession } from '@/lib/auth/dal';
-import { countQuoteActivity, getQuoteActivity, getQuoteDocument } from '@/lib/data/quotes';
+import type { CustomFieldDefinition, CustomFieldValues } from '@/lib/custom-fields';
+import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
+import {
+  countQuoteActivity,
+  getQuoteActivity,
+  getQuoteDocument,
+  getQuoteMailContext,
+} from '@/lib/data/quotes';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { QUOTE_STATUSES, QUOTE_TONES } from '@/lib/quote-query';
 import { fromParam, returnLabel, withFrom } from '@/lib/return-to';
@@ -25,6 +33,8 @@ type SearchParams = {
   activityPage?: string | string[];
   updated?: string | string[];
   preview?: string | string[];
+  /** Set by `sendQuoteMailAction` after the mail server accepted the quote. */
+  emailed?: string | string[];
   /** The quotes table this quote was opened from, so Back can restore it. */
   from?: string | string[];
 };
@@ -94,9 +104,24 @@ export default async function QuoteRecordPage({
     tab === 'updates' ? await getQuoteActivity(id, { page: pageNumber(query.activityPage) }) : null;
   const updateCount = activity ? activity.total : await countQuoteActivity(id);
 
+  // What the Email window opens with. Read here rather than when the button is clicked, so the
+  // window is a render and not a wait — and skipped for a quote marked for deletion, which cannot
+  // be sent any more than it can be edited or printed.
+  const mail = marked ? null : await getQuoteMailContext(quote.id);
+
+  // Only the Overview shows them; the Updates tab must not pay for the read.
+  let customFields: CustomFieldDefinition[] = [];
+  let customValues: CustomFieldValues = {};
+  if (activity === null) {
+    [customFields, customValues] = await Promise.all([
+      getActiveCustomFields('quote'),
+      readCustomFieldValues('quote', quote.id),
+    ]);
+  }
+
   const content =
     activity === null ? (
-      <QuoteOverviewTab quote={quote} />
+      <QuoteOverviewTab quote={quote} customFields={customFields} customValues={customValues} />
     ) : (
       <QuoteUpdatesTab quoteId={quote.id} activity={activity} from={from} />
     );
@@ -112,6 +137,20 @@ export default async function QuoteRecordPage({
             className="font-medium underline"
           >
             Updates tab
+          </Link>
+          .
+        </p>
+      ) : null}
+
+      {isFlag(query.emailed) ? (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+          <strong className="font-medium">Sent.</strong> The quote went to the customer with its PDF
+          attached, and a copy is filed with their{' '}
+          <Link
+            href={`/customers/${quote.customer.id}?tab=emails`}
+            className="font-medium underline"
+          >
+            emails
           </Link>
           .
         </p>
@@ -178,6 +217,7 @@ export default async function QuoteRecordPage({
                 Edit quote
               </Link>
             )}
+            {mail ? <EmailQuoteButton context={mail} /> : null}
             <Link
               href={`/quotes/${quote.id}/print${marked ? '?preview=1' : ''}`}
               className="crm-secondary-button rounded-lg border px-3 py-1.5 text-sm font-medium transition"

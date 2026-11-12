@@ -103,7 +103,7 @@ function fitFilter(filter: ReportFilter, fields: ReportField[]): ReportFilter {
  * doing it here means the address the builder writes says what it will render.
  */
 function pruneToSources(state: ReportQueryState): ReportQueryState {
-  const reachable = (key: string) => isFieldInReport(state, key);
+  const reachable = (key: string) => isFieldInReport(state, key, state.extras);
   const sortKey = parseMeasureKey(state.sort)?.key ?? state.sort;
 
   return {
@@ -145,8 +145,8 @@ export function ReportBuilder({
   const [pending, startTransition] = useTransition();
   const baseDef = modules.find((entry) => entry.key === state.base) ?? modules[0];
   const joins = reportJoins(state);
-  const fields = fieldsInReport(state);
-  const fieldGroups = fieldGroupsInReport(state);
+  const fields = fieldsInReport(state, state.extras);
+  const fieldGroups = fieldGroupsInReport(state, state.extras);
   const hiddenRules = reportHiddenRules(state);
   const grouped = isGrouped(state);
   /** A group *and* a total is a summary: one row per group instead of a band of rows. */
@@ -561,7 +561,7 @@ export function ReportBuilder({
                   className={chipClasses}
                   onClick={() => removeFilter(index)}
                 >
-                  <span className="truncate">{describeReportFilter(filter, state, optionName)}</span>
+                  <span className="truncate">{describeReportFilter(filter, state, optionName, state.extras)}</span>
                   <span aria-hidden>✕</span>
                 </button>
               ))}

@@ -16,8 +16,19 @@ import { queryOne } from '@/lib/db';
 
 export type AuthUser = {
   id: string;
+  /** `users.name`: the first name and surname joined, as every screen shows them in one cell. */
   name: string;
+  /** `users.first_name`; empty when nobody has written one. What the signature's name line starts with. */
+  firstName: string;
+  /** `users.last_name`; empty when nobody has written one — the signature prints the first name alone. */
+  lastName: string;
   email: string;
+  /**
+   * What their email signature says under their name (`users.job_title`), or null when nobody has
+   * filled it in. Filled into the company signature template when a message is written
+   * (`lib/mail-signature`), and `null` leaves that line out rather than blank.
+   */
+  jobTitle: string | null;
   mustChangePassword: boolean;
   /** Gate for the destructive screens (Archived customers: restore / permanent delete). */
   isAdmin: boolean;
@@ -33,7 +44,10 @@ export type AuthUser = {
 type UserAuthRow = {
   id: string;
   name: string;
+  first_name: string | null;
+  last_name: string | null;
   email: string;
+  job_title: string | null;
   must_change_password: number;
   token_version: number;
   is_admin: number;
@@ -50,7 +64,8 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   if (!session) return null;
 
   const user = await queryOne<UserAuthRow>(
-    `SELECT id, name, email, must_change_password, token_version, is_admin, can_view_all_customers
+    `SELECT id, name, first_name, last_name, email, job_title, must_change_password, token_version,
+            is_admin, can_view_all_customers
        FROM users
       WHERE id = ?
       LIMIT 1`,
@@ -64,7 +79,10 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   return {
     id: user.id,
     name: user.name,
+    firstName: user.first_name?.trim() ?? '',
+    lastName: user.last_name?.trim() ?? '',
     email: user.email,
+    jobTitle: user.job_title?.trim() || null,
     mustChangePassword: Boolean(user.must_change_password),
     isAdmin: Boolean(user.is_admin),
     canViewAllCustomers: Boolean(user.can_view_all_customers),

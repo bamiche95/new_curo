@@ -8,6 +8,7 @@ import {
   mailboxCredentials,
   recordMailboxCheck,
   saveMailbox,
+  saveMailboxSignature,
   type MailboxInput,
 } from '@/lib/data/exchange-mailboxes';
 import { checkMailbox } from '@/lib/email/exchange-ews';
@@ -75,6 +76,41 @@ export async function saveMailboxAction(
   revalidatePath('/settings');
 
   return { success: input.id ? 'Mailbox saved.' : `Mailbox ${input.name.trim()} added.` };
+}
+
+/** Shape of the signature form's result, consumed by `useActionState` on one mailbox's row. */
+export type SignatureFormState = {
+  error?: string;
+  success?: string;
+};
+
+/**
+ * Writes the signature the mail from one mailbox carries.
+ *
+ * Its own action rather than another field on the mailbox form, because they answer different
+ * questions: that form proves a server and a password work, this one writes a page of HTML that
+ * leaves with every message. A save here revalidates the mail screen too — the next compose
+ * window has to open with what was just saved, and that window is rendered from `/mail`.
+ */
+export async function saveMailboxSignatureAction(
+  _previous: SignatureFormState,
+  formData: FormData
+): Promise<SignatureFormState> {
+  const result = await saveMailboxSignature({
+    id: String(formData.get('mailboxId') ?? ''),
+    html: String(formData.get('signatureHtml') ?? ''),
+  });
+
+  if (!result.ok) return { error: result.error };
+
+  revalidatePath('/settings/mailboxes');
+  revalidatePath('/mail');
+
+  return {
+    success: result.saved
+      ? 'Signature saved. New messages, replies and forwards from this mailbox open with it.'
+      : 'Signature removed. Messages from this mailbox open empty again.',
+  };
 }
 
 /**
