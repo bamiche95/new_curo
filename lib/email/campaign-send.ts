@@ -8,7 +8,7 @@
  * 2. **folder** — find or create the folder campaign lists are filed under;
  * 3. **audience** — freeze the report's recipients (`prepareCampaignAudience`);
  * 4. **list + import** — create one Brevo list for this campaign, import the
- *    addresses into it, and wait until Brevo reports the import done;
+ *    addresses into it, and wait until the list's own subscriber count catches up;
  * 5. **campaign** — create the marketing campaign in Brevo, tagged with this
  *    campaign's id;
  * 6. **send** — `sendNow`, then record it: status, recipients, and one
@@ -47,12 +47,12 @@ import {
   createFolder,
   createList,
   deleteList,
-  getImportStatus,
   getList,
   importContacts,
   listFolders,
   sendCampaignNow,
   type BrevoContactInput,
+  type BrevoList,
 } from '@/lib/email/brevo';
 import { renderCampaignHtml } from '@/lib/email/render';
 
@@ -62,9 +62,15 @@ const LIST_FOLDER_NAME = 'CRM campaigns';
 /** Addresses per import call: large enough to be quick, small enough to be a valid body. */
 const IMPORT_BATCH = 500;
 
-/** How long to wait for Brevo to finish an import, and how often to ask. */
-const IMPORT_POLLS = 5;
-const IMPORT_POLL_MS = 1_500;
+/**
+ * How long to wait for Brevo to finish an import, and how often to ask.
+ *
+ * The waits are on the *list's* counter, which Brevo updates lazily, so a few seconds is
+ * the price of a truthful answer. Anything longer leaves the step resumable rather than
+ * holding the request open — that is why "Continue sending" exists.
+ */
+const IMPORT_POLLS = 6;
+const IMPORT_POLL_MS = 2_000;
 
 export type CampaignSendResult = {
   ok: boolean;
@@ -81,14 +87,23 @@ export type CampaignSendResult = {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A message for the person who pressed Send, from whatever Brevo said. */
+/**
+ * A message for the person who pressed Send, from whatever Brevo said.
+ *
+ * A 404 keeps Brevo's own words. "Invalid route/ method passed" (a request this
+ * application built wrongly) and "List does not exist" (a provider object that was
+ * deleted) share that status and need opposite fixes; the generic sentence once hid the
+ * first behind something that read like a missing campaign.
+ */
 function describeFailure(error: unknown): string {
   if (error instanceof BrevoError) {
     const suffix = error.code ? ` (${error.code})` : '';
     if (error.status === 401) {
       return 'Brevo rejected the API key. Check it in Settings, Email and campaigns.';
     }
-    if (error.status === 404) return `Brevo could not find what this campaign refers to${suffix}.`;
+    if (error.status === 404) {
+      return `Brevo could not find what this request refers to: ${error.message}${suffix}.`;
+    }
     return `${error.message}${suffix}`;
   }
   if (error instanceof Error) return error.message;
@@ -239,13 +254,29 @@ async function ensureCampaignList(input: {
 }
 
 /**
+ * How many addresses Brevo reports in a list.
+ *
+ * Two counters, and the larger one wins: Brevo fills `totalSubscribers` and
+ * `uniqueSubscribers` at different moments, so a freshly imported list can read
+ * `totalSubscribers: 0, uniqueSubscribers: 1`. Taking the maximum means neither lag
+ * makes a finished import look unfinished.
+ */
+function audienceSize(list: BrevoList | null): number {
+  return Math.max(Number(list?.totalSubscribers ?? 0), Number(list?.uniqueSubscribers ?? 0));
+}
+
+/**
  * Pushes the audience into the list, then waits for Brevo to finish.
  *
- * The import is asynchronous: `POST /contacts/import` answers with a process id and a
- * `queued` status, so an import that is still running is *not* a failure. The step
- * ends `importing` and the whole run can be repeated — the next attempt polls and
- * continues, which is why the list's subscriber count (not an in-memory flag) is what
- * decides whether the step is done.
+ * The import is asynchronous: `POST /contacts/import` answers with a process id, and
+ * that id is where the trail goes cold — `GET /contacts/import/{id}` is not a route on
+ * Brevo's API (it answers `404 not_found "Invalid route/ method passed"` for every id).
+ * Polling it is what killed a real send: the contacts *were* imported, the campaign was
+ * never created, and the failure read like a missing campaign.
+ *
+ * So the list's own subscriber count is the completion signal. It is also what makes the
+ * step resumable: an import still running is *not* a failure, it ends `importing` with a
+ * sentence saying how far Brevo got, and the next attempt polls again.
  */
 async function importAudience(input: {
   credentials: BrevoCredentials;
@@ -258,35 +289,27 @@ async function importAudience(input: {
   // Already in the list (a resume, or a send that stopped after importing): importing
   // the same addresses again would be wasted calls.
   const before = await getList(credentials.apiKey, listId);
-  if (Number(before?.totalSubscribers ?? 0) >= input.sendable && input.sendable > 0) {
+  if (audienceSize(before) >= input.sendable && input.sendable > 0) {
     return { ok: true };
   }
 
   const recipients = await listQueuedRecipients(input.campaignId);
-  let lastProcessId: number | null = null;
-
   for (let start = 0; start < recipients.length; start += IMPORT_BATCH) {
     const batch = recipients.slice(start, start + IMPORT_BATCH);
-    const { processId } = await importContacts(credentials.apiKey, {
+    await importContacts(credentials.apiKey, {
       listId,
       contacts: batch.map(contactFor),
     });
-    lastProcessId = processId;
   }
 
-  // Brevo imports in the background. A few seconds of polling is enough for the small
-  // audiences this CRM sends; anything longer leaves the step resumable instead of
-  // holding the request open.
-  if (lastProcessId !== null) {
-    for (let attempt = 0; attempt < IMPORT_POLLS; attempt += 1) {
-      const status = await getImportStatus(credentials.apiKey, lastProcessId);
-      if (status.status === 'completed') break;
-      await sleep(IMPORT_POLL_MS);
-    }
+  // Brevo imports in the background and updates the counter lazily, so this waits for
+  // the count rather than trusting the POST. Running out of polls is not an error: the
+  // caller reports how many arrived and the step stays resumable.
+  let inList = audienceSize(await getList(credentials.apiKey, listId));
+  for (let attempt = 0; attempt < IMPORT_POLLS && inList < input.sendable; attempt += 1) {
+    await sleep(IMPORT_POLL_MS);
+    inList = audienceSize(await getList(credentials.apiKey, listId));
   }
-
-  const after = await getList(credentials.apiKey, listId);
-  const inList = Number(after?.totalSubscribers ?? 0);
   if (inList >= input.sendable) return { ok: true };
 
   return {
@@ -418,12 +441,14 @@ export async function runCampaignSend(input: {
     baseUrl: input.baseUrl,
   });
 
+  // No `tag`: Brevo answers `405 method_not_allowed` for it on this account. The
+  // campaign is correlated by the id `createCampaign` returns instead, which is stored
+  // on the row and arrives on every webhook event as `campaign_id`.
   const providerInput = {
     name: campaign.name.slice(0, 150),
     subject: campaign.subject,
     sender: { name: credentials.senderName, email: credentials.senderEmail },
     htmlContent: html,
-    tag: campaign.id,
     listId: list.listId,
     replyTo: credentials.replyTo ?? undefined,
     previewText: campaign.preheader ?? undefined,

@@ -32,7 +32,7 @@ import {
 import { describeWebhookStanding, type WebhookStanding } from '@/lib/email/brevo-events';
 import { ensureListFolder, pruneExpiredLists } from '@/lib/email/campaign-send';
 import { brevoWebhookUrl, publicOriginProblem, requestOrigin } from '@/lib/email/origin';
-import { renderCampaignHtml } from '@/lib/email/render';
+import { renderCampaignHtml, unsubscribeUrl } from '@/lib/email/render';
 
 /** Shape of the settings form's result, consumed by `useActionState`. */
 export type EmailSettingsFormState = {
@@ -162,12 +162,24 @@ async function waitForTransactionalTrace(
  * this CRM created, and comparing its address with the one this deployment serves, is the
  * only way to tell the two apart.
  *
+ * `unreachable` is the answer `publicOriginProblem` already gave for this deployment's
+ * own address. When it is set, no webhook can ever work, so the standing is `pulled` —
+ * statistics come from `lib/email/campaign-reconcile.ts` instead — and reporting
+ * "missing" would send somebody to repeat a step that cannot succeed.
+ *
  * Returns `null` when the question could not be answered, so an unreadable answer never
  * turns a working connection red.
  */
-async function webhookStanding(apiKey: string): Promise<WebhookStanding | null> {
+async function webhookStanding(
+  apiKey: string,
+  unreachable: string | null
+): Promise<WebhookStanding | null> {
   try {
     const expectedUrl = brevoWebhookUrl(await requestOrigin());
+    if (unreachable) {
+      return describeWebhookStanding({ expectedUrl, webhook: null, pullable: true });
+    }
+
     const webhookId = await getWebhookId();
     const webhook = webhookId === null ? null : await getWebhook(apiKey, webhookId);
     return describeWebhookStanding({ expectedUrl, webhook });
@@ -213,9 +225,16 @@ export async function checkEmailConnectionAction(): Promise<ConnectionCheckResul
 
     // A third fact, and the one that explains a campaign page with no opens on it: the
     // key can work perfectly while nothing Brevo does is ever reported back.
-    const webhook = await webhookStanding(credentials.apiKey);
+    // `publicOriginProblem` answers first, because a CRM the internet cannot reach is not
+    // a missing webhook but a deployment that pulls its statistics instead.
+    const unreachable = await publicOriginProblem(await requestOrigin());
+    const webhook = await webhookStanding(credentials.apiKey, unreachable);
 
-    const notes = [warning, webhook?.reason].filter((note): note is string => Boolean(note));
+    // `pulled` is not a fault, so it is not written into the recorded check: the line
+    // should read as a successful connection, not as one carrying a warning.
+    const notes = [warning, webhook && webhook.state !== 'pulled' ? webhook.reason : null].filter(
+      (note): note is string => Boolean(note)
+    );
     await recordProviderCheck({
       status: 'ok',
       message: notes.length > 0 ? `${message} ${notes.join(' ')}` : message,
@@ -258,6 +277,13 @@ export type RegisterWebhookResult = {
  * clicks and bounces come back is a PowerShell incantation in a document, which is the
  * same as not being done.
  *
+ * **This is the push half of statistics, and it only works for a deployment the internet
+ * can reach.** The action asks the public DNS about this CRM's own address first and
+ * refuses when the name does not resolve — which is the case here (`crm.recman.com` is a
+ * LAN-only name), so pressing the button on this deployment answers with the explanation
+ * rather than registering a webhook Brevo would fail to deliver forever. Statistics are
+ * pulled instead, by `lib/email/campaign-reconcile.ts`.
+ *
  * Two details make it safe to press twice:
  *
  * - the webhook this CRM created is *replaced*, not duplicated: Brevo cannot be asked
@@ -285,8 +311,9 @@ export async function registerBrevoWebhookAction(): Promise<RegisterWebhookResul
 
   // Refused before Brevo is touched. A webhook pointed at a loopback or private address
   // is accepted by Brevo and then fails every delivery, which from inside the CRM looks
-  // exactly like "no one has opened the campaign yet".
-  const unreachable = publicOriginProblem(origin);
+  // exactly like "no one has opened the campaign yet". The check resolves the name as
+  // well as reading it, because a LAN-only host looks public and answers nothing.
+  const unreachable = await publicOriginProblem(origin);
   if (unreachable) return { ok: false, message: unreachable };
 
   try {
@@ -374,14 +401,23 @@ export async function sendTestEmailAction(): Promise<{ ok: boolean; message: str
 
   try {
     const credentials = await getBrevoCredentials();
+    const origin = await requestOrigin();
+    // The one message whose footer would point at this app is the test, and the test is
+    // usually read from home: asking first means the mail carries no link rather than one
+    // that fails to open. Same question the webhook registration asks, same DNS lookup.
+    const unreachable = await publicOriginProblem(origin);
     const html = renderCampaignHtml({
       bodyHtml:
         '<p>This is a test from the CRM campaign composer.</p><p>If it arrived, the sender and the API key work.</p>',
       subject: 'CRM test email',
       preheader: 'A test from the CRM',
-      baseUrl: await requestOrigin(),
+      baseUrl: origin,
       testEmail: settings.testRecipient,
+      testUnsubscribeUrl: unreachable ? null : unsubscribeUrl(origin, settings.testRecipient),
     });
+    const linkNote = unreachable
+      ? ' The footer carried no unsubscribe link, because this CRM is not reachable from the internet.'
+      : '';
 
     // Asked before the send so the verdict is available even when Brevo's log is behind.
     const senderIssue = await senderWarning(credentials.apiKey, credentials.senderEmail);
@@ -426,8 +462,8 @@ export async function sendTestEmailAction(): Promise<{ ok: boolean; message: str
       ok: true,
       message:
         trace === null
-          ? `Test handed to Brevo for ${settings.testRecipient}. Give it a minute, then check the inbox and the Brevo transactional log.`
-          : `Test sent to ${settings.testRecipient} and accepted by Brevo, with no delivery error recorded.`,
+          ? `Test handed to Brevo for ${settings.testRecipient}. Give it a minute, then check the inbox and the Brevo transactional log.${linkNote}`
+          : `Test sent to ${settings.testRecipient} and accepted by Brevo, with no delivery error recorded.${linkNote}`,
     };
   } catch (error) {
     return { ok: false, message: describeBrevoError(error) };

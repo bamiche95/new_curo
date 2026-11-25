@@ -6,11 +6,15 @@
  *
  * - a **preheader** — the snippet a mail client shows next to the subject, hidden in
  *   the body itself;
- * - an **unsubscribe link** — which is not optional: it is what keeps a list compliant,
- *   and it is the address the `/unsubscribe` page serves. The link carries
- *   `{{ contact.EMAIL }}`, Brevo's merge tag, so each recipient gets their own address
- *   in the URL and the page can unsubscribe them in one click. A forwarded copy still
- *   works, because the page asks for the address when the tag did not resolve.
+ * - an **unsubscribe link** — which is not optional: it is what keeps a list compliant.
+ *   A campaign carries Brevo's own `{{ unsubscribe }}` merge tag, so the URL is one
+ *   Brevo generates per recipient and tracks as an unsubscribe. That matters here for a
+ *   reason beyond compliance: this CRM is not reachable from the internet, so a link to
+ *   its own `/unsubscribe` page would be a dead link in every campaign, and the
+ *   unsubscribe would be lost. A **test send** goes the other way — it is a transactional
+ *   message in which a merge tag cannot resolve — so it uses this app's `/unsubscribe`
+ *   page with a plain address in the query, or no link at all when the caller reports
+ *   that page is not reachable from outside (`testUnsubscribeUrl: null`).
  *
  * Deliberately free of `server-only` and database imports: it is a pure string
  * transform, used by the composer's preview and by the send pipeline alike, so what
@@ -19,6 +23,16 @@
 
 const FOOTER_NOTE =
   'You are receiving this because you are a customer of ours. Unsubscribing stops all marketing email; quotes and order updates are unaffected.';
+
+/**
+ * Brevo's unsubscribe merge tag.
+ *
+ * Substituting it is what makes the footer link work from any network: Brevo resolves it
+ * per recipient at send time, hosts the page itself, records the unsubscribe against the
+ * contact, and reports it back — which is the only place an unsubscribe can be recorded
+ * when the CRM's own webhook endpoint cannot be reached.
+ */
+const BREVO_UNSUBSCRIBE_TAG = '{{ unsubscribe }}';
 
 /** Escapes the few characters that would let body text break out of an attribute. */
 export function escapeHtml(value: string): string {
@@ -52,6 +66,17 @@ export type RenderCampaignInput = {
   baseUrl: string;
   /** Set for a test send: the merge tag cannot resolve, so a plain address is used. */
   testEmail?: string | null;
+  /**
+   * Where a test send's footer link points, or `null` for no link at all.
+   *
+   * Only the caller can answer this: the question is whether the origin is reachable
+   * from outside the network, and answering it needs a DNS lookup — which
+   * `publicOriginProblem` does and this module, a pure string transform, must not.
+   * Omitted keeps the default (this app's own `/unsubscribe` page), which is right on
+   * the office network and a dead link anywhere else; the test send passes `null`
+   * there rather than shipping a link nobody can open.
+   */
+  testUnsubscribeUrl?: string | null;
 };
 
 /**
@@ -63,7 +88,20 @@ export type RenderCampaignInput = {
  */
 export function renderCampaignHtml(input: RenderCampaignInput): string {
   const preheader = (input.preheader ?? '').trim();
-  const unsubscribe = unsubscribeUrl(input.baseUrl, input.testEmail ?? '{{ contact.EMAIL }}');
+  // One choice, made once: a real campaign is sent by Brevo and gets Brevo's own link; a
+  // test is a transactional message with no campaign behind it, so it gets this app's page
+  // — when the caller says that page is reachable, and no link when it says it is not.
+  const unsubscribe = input.testEmail
+    ? input.testUnsubscribeUrl === undefined
+      ? unsubscribeUrl(input.baseUrl, input.testEmail)
+      : input.testUnsubscribeUrl
+    : BREVO_UNSUBSCRIBE_TAG;
+
+  // A test with nowhere to point says so instead of linking: "no link" is a true
+  // statement about a test message, a dead link is not.
+  const footerLink = unsubscribe
+    ? `<a href="${escapeHtml(unsubscribe)}" style="color:#71717a;text-decoration:underline;">Unsubscribe</a>`
+    : 'Unsubscribe links appear in real campaigns; this is a test message.';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -91,7 +129,7 @@ ${input.bodyHtml}
           <td style="padding:16px 32px 32px 32px;border-top:1px solid #e4e4e7;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#71717a;">
             <p style="margin:0;">${FOOTER_NOTE}</p>
             <p style="margin:8px 0 0 0;">
-              <a href="${unsubscribe}" style="color:#71717a;text-decoration:underline;">Unsubscribe</a>
+              ${footerLink}
             </p>
           </td>
         </tr>

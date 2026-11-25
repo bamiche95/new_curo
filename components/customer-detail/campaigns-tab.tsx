@@ -31,28 +31,28 @@ export function CampaignsTab({
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 text-left text-xs uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+              <tr className="border-b border-[#efe4d6] bg-[#faf5ee] text-left text-[10px] font-semibold tracking-[0.12em] text-[#7d6c58] uppercase">
                 <th className="px-5 py-2 font-medium">Campaign</th>
                 <th className="px-5 py-2 font-medium">Sent</th>
                 <th className="px-5 py-2 font-medium">This customer</th>
                 <th className="px-5 py-2 font-medium">Engagement</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-900">
+            <tbody className="divide-y divide-[#f2e8db]">
               {campaigns.map((row) => (
-                <tr key={row.campaignId}>
+                <tr key={row.campaignId} className="crm-record-row">
                   <td className="px-5 py-3">
                     <Link
                       href={`/campaigns/${row.campaignId}`}
-                      className="font-medium text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-50"
+                      className="font-medium text-[#2f2822] underline-offset-2 hover:text-[#5b4023] hover:underline"
                     >
                       {row.campaignName}
                     </Link>
-                    <p className="mt-0.5 max-w-md truncate text-xs text-zinc-500 dark:text-zinc-400">
+                    <p className="mt-0.5 max-w-md truncate text-xs text-[#7d6c58]">
                       {row.subject}
                     </p>
                   </td>
-                  <td className="whitespace-nowrap px-5 py-3 text-zinc-600 dark:text-zinc-400">
+                  <td className="whitespace-nowrap px-5 py-3 text-[#6b5f54]">
                     {row.sentAt ? formatDate(row.sentAt) : '—'}
                   </td>
                   <td className="px-5 py-3">
@@ -70,7 +70,7 @@ export function CampaignsTab({
                       <Pill>Emailed</Pill>
                     )}
                   </td>
-                  <td className="whitespace-nowrap px-5 py-3 text-zinc-600 dark:text-zinc-400">
+                  <td className="whitespace-nowrap px-5 py-3 text-[#6b5f54]">
                     {formatNumber(row.clickCount ?? 0)} click
                     {row.clickCount === 1 ? '' : 's'} · {formatNumber(row.openCount ?? 0)} open
                     {row.openCount === 1 ? '' : 's'}

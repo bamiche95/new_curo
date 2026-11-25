@@ -86,7 +86,26 @@ export function mailSyncToken(): string | null {
 }
 
 /**
+ * The bearer token the scheduled `/api/email/reconcile` route demands, or `null` when unset.
+ *
+ * One token can serve both schedules, because a Task Scheduler job that already holds
+ * `MAIL_SYNC_TOKEN` should not need a second secret to pull campaign statistics — but a
+ * deployment that wants the two jobs separated can set `EMAIL_STATS_SYNC_TOKEN` and that
+ * wins. `null` means neither is configured, and the route answers `503` rather than
+ * `401`: "not switched on" is a different answer from "wrong token", exactly as
+ * `/api/mail/sync` reasons.
+ */
+export function emailStatsSyncToken(): string | null {
+  for (const name of ['EMAIL_STATS_SYNC_TOKEN', 'MAIL_SYNC_TOKEN'] as const) {
+    const value = process.env[name];
+    if (value && value.trim() !== '') return value.trim();
+  }
+  return null;
+}
+
+/**
  * Where the application reaches itself, for the one internal fetch it makes.
+ *
  *
  * A quote email carries the quote as a PDF, and the PDF is the print route rendered by a headless
  * browser. That browser has to fetch `/quotes/<id>/print` from this same process, with the

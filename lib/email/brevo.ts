@@ -348,11 +348,19 @@ export type BrevoContactInput = {
 /**
  * Starts an asynchronous import into one list.
  *
- * Returns only `{ processId }` — Brevo does the work in the background, so the send
- * pipeline stores the process id and polls it rather than assuming the contacts are
- * in the list the moment the POST returns. `updateExistingContacts` is on so a
- * contact that already exists is added to the list instead of being rejected as a
- * duplicate.
+ * Returns only `{ processId }` — Brevo does the work in the background, so the contacts
+ * are *not* in the list the moment this returns.
+ *
+ * There is deliberately no `getImportStatus` companion. `GET /v3/contacts/import/{id}`
+ * is not routed: every id tried against the live account answers
+ * `404 {"code":"not_found","message":"Invalid route/ method passed"}`, the same gap as
+ * `GET /v3/webhooks` (see `getWebhook`). Polling that path does not fail the import, it
+ * fails the *send* — which is exactly how a run once died after its contacts had already
+ * been imported. The pipeline therefore treats the list's own subscriber count as the
+ * completion signal and ignores the process id.
+ *
+ * `updateExistingContacts` is on so a contact that already exists is added to the list
+ * instead of being rejected as a duplicate.
  */
 export async function importContacts(
   apiKey: string,
@@ -371,19 +379,6 @@ export async function importContacts(
   });
 }
 
-export type BrevoImportStatus = {
-  status?: 'queued' | 'in_process' | 'completed';
-  totalContacts?: number;
-  processedContacts?: number;
-  skippedContacts?: number;
-  invalidContacts?: number;
-  failedContacts?: number;
-};
-
-export async function getImportStatus(apiKey: string, processId: number): Promise<BrevoImportStatus> {
-  return request<BrevoImportStatus>(apiKey, `/contacts/import/${processId}`);
-}
-
 /* ------------------------------------------------------------------ campaigns */
 
 export type BrevoCampaignInput = {
@@ -391,8 +386,6 @@ export type BrevoCampaignInput = {
   subject: string;
   sender: { name: string; email: string };
   htmlContent: string;
-  /** Correlation key: the CRM campaign's uuid, echoed back on every webhook event. */
-  tag: string;
   listId: number;
   replyTo?: string;
   previewText?: string;
@@ -401,21 +394,31 @@ export type BrevoCampaignInput = {
 /**
  * The campaign body, shared by create and update.
  *
- * `tag` is the CRM's own campaign uuid. It is what the webhook uses to find the
- * campaign again: Brevo's `campaignId` is stored too, but the tag is the value this
- * application controls, so an event can still be filed if Brevo's numbering is ever
- * reissued.
+ * Deliberately minimal. Three fields this application would like to send are refused by
+ * this Brevo account, each with a different status, and each one cost a real send:
+ *
+ * - **`tag`** answers `405 method_not_allowed "You are not allowed to avail tag option
+ *   for your campaign"` — campaign tagging is not enabled on the plan, and Brevo stores
+ *   `"tag": ""` on a campaign created without it. Events are therefore correlated on
+ *   Brevo's own campaign id, which `email_campaigns.provider_campaign_id` already holds
+ *   and which the webhook reads back as `campaign_id`.
+ * - **`replyTo`** is a plain address string. The `{ email, name }` object answers
+ *   `400 invalid_parameter "ReplyTo email should be valid"`; that shape belongs to the
+ *   transactional `/smtp/email` call, which is why it still appears in `sendTestEmail`
+ *   below. The two endpoints disagree — do not "tidy" one into the other.
+ *
+ * `previewText` is sent only when set, because Brevo stores `""` rather than omitting an
+ * empty one.
  */
 function campaignBody(input: BrevoCampaignInput) {
   return {
     name: input.name,
     subject: input.subject,
     sender: input.sender,
-    replyTo: input.replyTo ? { email: input.replyTo } : undefined,
+    replyTo: input.replyTo || undefined,
     htmlContent: input.htmlContent,
     previewText: input.previewText || undefined,
     recipients: { listIds: [input.listId] },
-    tag: input.tag,
   };
 }
 
@@ -443,11 +446,48 @@ export async function sendCampaignNow(apiKey: string, campaignId: number): Promi
   await request<void>(apiKey, `/emailCampaigns/${campaignId}/sendNow`, { method: 'POST' });
 }
 
+/**
+ * Brevo's own counters for one campaign, from `statistics.globalStats`.
+ *
+ * Every field is optional because Brevo omits the ones it has nothing to say about,
+ * and because this is JSON from somebody else's API: a missing key must read as
+ * "unknown", never as zero that then gets displayed as a fact.
+ *
+ * `viewed` counts opens and `uniqueViews` counts people — Brevo's own naming, and the
+ * difference the campaign page has to show rather than hide. `uniqueClicks` is people
+ * and `clickers` is Brevo's own count of them (identical in practice; the first is
+ * kept because the schema documents it).
+ */
+export type BrevoCampaignStatistics = {
+  sent?: number;
+  delivered?: number;
+  /** Opens, counting an address that opened twice twice. */
+  viewed?: number;
+  /** Distinct addresses that opened. */
+  uniqueViews?: number;
+  /** Opens Brevo attributes to Apple Mail's privacy proxy fetching the images. */
+  appleMppOpens?: number;
+  /** Opens that could not be attributed to a known link/image fetch. */
+  estimatedViews?: number;
+  clickers?: number;
+  uniqueClicks?: number;
+  hardBounces?: number;
+  softBounces?: number;
+  /** Brevo spells "unsubscribes" with a plural it does not use anywhere else. */
+  unsubscriptions?: number;
+  unsubscribed?: number;
+  complaints?: number;
+  opensRate?: number;
+  trackableViews?: number;
+  trackableViewsRate?: number;
+};
+
 export type BrevoCampaign = {
   id: number;
   name?: string;
   status?: string;
-  statistics?: { globalStats?: Record<string, number> };
+  subject?: string;
+  statistics?: { globalStats?: BrevoCampaignStatistics };
 };
 
 export async function getCampaign(apiKey: string, campaignId: number): Promise<BrevoCampaign | null> {
@@ -458,6 +498,97 @@ export async function getCampaign(apiKey: string, campaignId: number): Promise<B
     throw error;
   }
 }
+
+/**
+ * The report Brevo keeps for a sent campaign.
+ *
+ * This is what makes statistics possible at all for a CRM that the internet cannot
+ * reach: nothing is pushed here, so the numbers have to be fetched. Returning `null`
+ * for a campaign Brevo no longer has keeps a deleted campaign from looking like a
+ * failure on the page.
+ */
+export async function getCampaignStatistics(
+  apiKey: string,
+  campaignId: number
+): Promise<BrevoCampaignStatistics | null> {
+  const campaign = await getCampaign(apiKey, campaignId);
+  return campaign?.statistics?.globalStats ?? null;
+}
+
+/** The subsets `POST /emailCampaigns/{id}/exportRecipients` accepts. */
+export type BrevoRecipientExportType =
+  | 'all'
+  | 'openers'
+  | 'nonOpeners'
+  | 'clickers'
+  | 'nonClickers'
+  | 'hardBounces'
+  | 'softBounces'
+  | 'unsubscribed';
+
+/**
+ * Starts an asynchronous export of one campaign's recipients, filtered to one subset.
+ *
+ * `202` and a `processId`: the file is not ready when this returns. `campaign_processing`
+ * (`400`) means Brevo is still finishing the send, and is a "try later", not a failure —
+ * the caller records it and asks again on the next run.
+ */
+export async function exportCampaignRecipients(
+  apiKey: string,
+  campaignId: number,
+  recipientsType: BrevoRecipientExportType
+): Promise<{ processId: number }> {
+  return request<{ processId: number }>(apiKey, `/emailCampaigns/${campaignId}/exportRecipients`, {
+    method: 'POST',
+    body: { recipientsType },
+  });
+}
+
+export type BrevoProcess = {
+  id: number;
+  name?: string;
+  status?: string;
+  /** Present once a completed export has a file to download. */
+  export_url?: string;
+};
+
+/**
+ * One background process, by id.
+ *
+ * The path is `/processes`, plural — `/process/{id}` answers `not_found` on this
+ * account, the same routing gap `GET /webhooks` has. This is the only way to learn that
+ * an export has finished, because the `notifyURL` callback would have to reach a CRM
+ * that the internet cannot see, which is the whole problem being solved.
+ */
+export async function getProcess(apiKey: string, processId: number): Promise<BrevoProcess | null> {
+  try {
+    return await request<BrevoProcess>(apiKey, `/processes/${processId}`);
+  } catch (error) {
+    if (error instanceof BrevoError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** A finished export's CSV file. The URL is pre-signed S3, so it takes no `api-key`. */
+export async function downloadExport(url: string): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS * 3) });
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === 'TimeoutError';
+    throw new BrevoError(
+      timedOut ? 'The export file did not download in time.' : 'Could not download the export file.',
+      { status: 0 }
+    );
+  }
+  if (!response.ok) {
+    throw new BrevoError(`The export file is no longer available (HTTP ${response.status}).`, {
+      status: response.status,
+    });
+  }
+  return response.text();
+}
+
 
 /* ------------------------------------------------------------- transactional */
 

@@ -12,11 +12,12 @@ rem The token lives in that headers file, not in this script, so this file can b
 rem kept in git and nothing secret ends up in the task's command line (which is
 rem visible in Task Manager and in the event log).
 rem
-rem Edit PORT if the app does not listen on 3001. Everything else is derived from
-rem this script's own location, so it works wherever the app is deployed.
+rem Edit PORT if the app does not listen on 3000 - it must match the port `next start`
+rem binds (and, behind IIS, the port web.config rewrites to). Everything else is
+rem derived from this script's own location, so it works wherever the app is deployed.
 rem ---------------------------------------------------------------------------
 
-set "PORT=3001"
+set "PORT=3000"
 
 rem The app root is this script's parent folder, resolved to a clean absolute path.
 for %%I in ("%~dp0..") do set "APP=%%~fI"

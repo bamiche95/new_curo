@@ -37,6 +37,11 @@ const PUBLIC_API_PREFIXES = [
   // caller is Windows Task Scheduler and it has no cookie. Without this line the proxy would
   // answer its own 401 before the route's token check ever runs.
   '/api/mail/sync',
+  // Pulling Brevo's campaign reports authenticates the same way, and for the same reason: the
+  // caller is a scheduled task with no cookie, holding `EMAIL_STATS_SYNC_TOKEN` (or
+  // `MAIL_SYNC_TOKEN`). Statistics travel this direction because the CRM is not reachable from
+  // the internet, so there is no webhook delivery to accept instead.
+  '/api/email/reconcile',
   // Attachments authenticate themselves, for the same reason: the pictures inside a message body
   // are drawn in a `sandbox=""` frame, whose requests are cross-site and carry no cookie, so
   // `lib/mail-inline` signs each of those URLs instead. The route checks that signature — or, for

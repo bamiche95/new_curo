@@ -52,7 +52,11 @@ transport schema.
 3. Set `TRANSPORT_API_URL` and `TRANSPORT_BRIDGE_SECRET` in this app's `.env`.
    The transport app needs the same secret as `TRANSPORT_BRIDGE_SECRET` plus
    `CRM_BRIDGE_URL`.
-4. Run transport on `:3000` and the CRM on `:3001` during local development.
+4. Run transport on `:3000` and the CRM on `:3001` during local development
+   (`npm run dev -- -p 3001`), because the two must not collide on one machine. On
+   the deployed server the transport app is not on this box — it is
+   `transport.recman.com` on its own IIS site — so the CRM there takes `:3000`;
+   see *Deploying to the Windows server*.
 
 A customer is provisioned automatically when its status is marked
 `syncs_to_transport` (the `Customer` status is seeded with that flag). Exact
@@ -168,6 +172,38 @@ markup and styling stay Tailwind):
 | `cols` | comma-separated visible columns, in order |
 | `size` / `page` | page size (10/25/50/100) and page number |
 | `view` | saved view id to apply; an empty `view=` forces the plain table even when a default view exists (the **All customers** row and Clear both write it) |
+
+### Duplicate customers
+
+The Vtiger import left real duplicates behind, so `/customers/duplicates` ranks every account that
+shares a signal with another, and the create form's name field checks Name, Email, Phone and Postcode
+as they are typed. The rules live in one import-free module, `lib/customer-duplicates.ts`, used by the
+page, the form, the submit guard and the check script — so what the screen shows and what the server
+enforces cannot drift:
+
+| Tier | What matched | Effect |
+| --- | --- | --- |
+| A | Same name, and the same postcode — or one side has none to compare | **Blocks** a create until the reader ticks "I've checked — this is a separate account" |
+| B | Same postcode plus the same email or phone, under different names | Warns only — often a shared site or switchboard (Amari Copper Alloys vs Amari High Integrity) |
+| C | Same name, both postcodes present and different | Warns only — a branch or a genuine second account |
+| D | Only the email matches | Warns only |
+| E | Only the phone matches | Warns only |
+
+Names are compared with legal suffixes (`Ltd`, `Limited`, `plc`, `LLP`, `Co`, `Company`), accents, case,
+punctuation and `&` → `and` ignored; postcodes with punctuation dropped and `O` read as `0`; phones by
+their digits, and only once nine of them survive. Groups are built with union-find, so a chain of
+accounts is one group and no customer is listed twice. The screen is read-only: nothing merges, deletes
+or bulk-selects, and every account opens in a new tab with `from=` so the group is still there on the
+way back.
+
+`npm run db:check-duplicates` prints the same counts from the command line (`--all` for every tier,
+`--tier=B`, `--json` for machines) and exits 1 while any Tier A group exists. The screen is scoped like
+every other list (`customerScopeOf`), so a narrowed account is only told about duplicates among the
+customers it can open.
+
+Deliberate limits: there is no fuzzy name distance, so `Boyler`/`Bolyer` only surface through a shared
+email or phone; contact-level duplicates (two contacts using the same address) are out of scope; and
+nothing here merges two accounts — that is still a manual job.
 
 ### Contacts data table
 
@@ -614,21 +650,29 @@ status printed once above its rows:
 
 Every protected screen renders inside one shell — `components/app-shell.tsx`, a Client Component the
 `(dashboard)` layout wraps the page in (the page itself stays a Server Component, passed through as
-`children`). The shell is exactly one viewport tall and never scrolls itself: the top bar is pinned,
-the sidebar sits under it, and only the content area scrolls. Pages that need their own panes (the
-customer table with its views sidebar, the quote builder) fill the area and scroll internally
-instead, and the chrome-free `(print)` layout gets none of it.
+`children`). The shell is exactly one viewport tall and never scrolls itself: the sidebar runs the
+full height of the left edge, the content column beside it pins its top bar, and only the content
+area scrolls. Pages that need their own panes (the customer table with its views sidebar, the quote
+builder) fill the area and scroll internally instead, and the chrome-free `(print)` layout gets none
+of it.
 
-- The **top bar** carries the brand, the three lists opened most often — **Customers**, **Contacts**
-  and **Quotes** — and, on the right, the signed-in user and sign out.
-- The **sidebar** is the navigation menu for everything else: **Dashboard**, **Mail**, **Reports**,
-  **Settings** and **Account**, plus the divider-headed, administrator-only **To be deleted**,
-  **Documents to delete** and **Archived** links. A toggle in the top bar folds it to an icon rail on
-  desktop; below `md` it becomes an off-canvas drawer (with a backdrop, closed by Escape or a link)
-  opened from the hamburger.
-- The current page is marked `aria-current="page"` on its link wherever that link appears, in both
-  the top bar and the sidebar — the path is the single source of truth, so no link carries its own
-  active flag.
+- The **sidebar** is the navigation menu and the shell's one warm surface: the brand at the top,
+  then a **Workspace** group with the three lists opened most often — **Customers**, **Contacts** and
+  **Quotes** — then **Dashboard**, **Mail**, **Reports**, **Settings** and **Account**, plus the
+  divider-headed, administrator-only **To be deleted**, **Documents to delete** and **Archived**
+  links, and **Log out** at its foot. A toggle in its brand row folds it to an icon rail on
+  desktop, with the matching expand control at the foot of the rail; below `md` it becomes an
+  off-canvas drawer (with a backdrop, closed by Escape or a link) opened from the hamburger.
+- The **top bar** is a quiet strip over the white canvas: customer search — which submits the
+  `f.name` column filter to `/customers`, and collapses to an icon below `sm` — the mail-alerts bell
+  and the signed-in user's initials avatar, which links to **Account** and carries the full name and
+  email as its tooltip.
+- The current page is marked `aria-current="page"` on its sidebar link — the path is the single
+  source of truth, so no link carries its own active flag. The active row is a raised, warm pill
+  with a small amber marker.
+- The chrome has its own palette: the `--shell-*` tokens in `app/globals.css` give it a white canvas,
+  a cream sidebar and an amber accent (focus rings included), while the pages inside keep the green
+  `--accent` they were designed around.
 
 ### Dashboard
 
@@ -643,13 +687,50 @@ Component, and there is no chart library in the dependency list.
   carries a `<title>`, so hovering names it, and the ring is `aria-hidden` — the legend beside it is
   the accessible copy of the same figures, and each row links to the customers table filtered to
   that status. A status switched off is counted in neither breakdown, so the ring closes over those
-  customers as *Other status* rather than leaving a silent gap.
+  customers as *Other status* rather than leaving a silent gap. The legend shows the first four rows
+  and folds the rest behind **View more**.
 - **Top industries** is a horizontal bar chart (a bar per row, sized against the largest), because
   industry names are long enough that a bar chart reads better than a pie. Its rows are links to
-  `/customers?industry=<id>`, so it is still clickable without JavaScript.
+  `/customers?industry=<id>`, so it is still clickable without JavaScript. Four bars show by
+  default; the rest wait behind the same **View more**.
+- Both lists keep the cards level however many statuses or industries exist: the fold is a native
+  `<details>`/`<summary>` (`components/dashboard/chart-view-more.tsx`), not client state — it is
+  keyboard-operable, needs no hydration, and every row stays in the HTML. The label counts what is
+  hidden and becomes **Show less** when opened; bars are scaled against the tallest of *all*
+  industries, so unfolding never re-scales the ones already on screen.
 - The watchlist and the recent communications list below them are unchanged. Its two document counters count
   from `NOW()` at hour precision, so a certificate lapses when it actually does rather than at midnight, and they
   skip documents marked for deletion — see [Documents](#documents).
+
+### Record pages
+
+A customer, a contact and a quote share one header, one card and one tab strip, so the three
+records read as parts of the same application rather than three pages that happen to sit beside
+each other:
+
+- **The header** is `RecordHeader` (`components/record-page/record-header.tsx`): a bronze-ringed
+  avatar (initials, or a document mark on a quote), an eyebrow naming the record and its number, the
+  name, the badges that describe its state, the actions on the right, and a strip of labelled facts
+  (email, phone, account, dates). A quote puts its **total** in that corner as the headline figure,
+  and lists its dates, type, owner and customer as the facts underneath it.
+- **The sections** are `RecordCard` (`components/record-page/record-card.tsx`) — the warm surface,
+  the hairline border and a heading row that can carry a count and one action. `SectionCard`, which
+  every tab already rendered into, delegates to it, so Emails, Quotes, Jobs, Updates, Campaigns,
+  Comments and Documents picked up the new card without their own markup changing.
+- **The tabs** are the shared `RecordTabs`: a cream track with the current tab raised out of it as a
+  white pill. The `href`s and `aria-current` are untouched, so every tab is still a shareable deep
+  link, the strip still works without JavaScript, and the active tab is announced the same way.
+- **The palette** is the shell's warm one rather than the page green — cream surfaces (`#f8f3ec`
+  page tint, `#fffdf9` cards), bronze for actions (`#9f6029` to `#85501f`), for links (`#8d622c`) and
+  for the active tab. The rules live under `/* Record pages */` in `app/globals.css`, scoped by a
+  `.crm-record` wrapper, so the tables, forms and dialogs inside the shell keep the green accent
+  until they are restyled in turn. The pairs were checked at 4.5:1 or better: the primary button's
+  lightest gradient stop is 4.9:1, links 5.4:1, the active tab 9.2:1.
+- **The banners** above a record — Saved, Sent, Marked for deletion, Archived — are tinted cards with
+  an icon, the word in bold, the explanation and a link, rather than a `!` in a circle. The archived
+  customer's banner says where to review it; the marked quote's says what it is waiting for.
+- The status, industry and quote-number chips in `components/badges.tsx` carry the same warm tints,
+  which is why the tables, the mail list and the dashboard inherit them too.
 
 ### Mail
 
@@ -821,7 +902,7 @@ behind all four** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
 
   # every fifteen minutes, in Task Scheduler (or a .bat it runs) — the listener in the next
   # section is what makes mail arrive in seconds; this is the net under it:
-  curl -sS -X POST -H "Authorization: Bearer <the same token>" http://127.0.0.1:3001/api/mail/sync
+  curl -sS -X POST -H "Authorization: Bearer <the same token>" http://127.0.0.1:3000/api/mail/sync
   ```
 
   With no `MAIL_SYNC_TOKEN` the route answers **503** ("not switched on") rather than 401, and a wrong
@@ -833,6 +914,70 @@ behind all four** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
   `MAIL_VIEW_SYNC_SECONDS=0` makes every page view sync; anything above is a throttle, because each render
   of the list is otherwise one IMAP session.
 
+- **Campaign statistics are pulled, not pushed.** Brevo reports opens, clicks and bounces by posting
+  to `/api/webhooks/brevo`, and this CRM cannot be reached from the internet: `crm.recman.com` answers
+  `NXDOMAIN` outside the office, so every delivery Brevo attempts fails, forever. The direction is
+  therefore reversed — `POST /api/email/reconcile` asks Brevo for each recent campaign's report and
+  stores it. `npm run db:migrate-campaign-stats` creates the table it is stored in.
+
+  ```powershell
+  # .env — optional; empty falls back to MAIL_SYNC_TOKEN so one job can do both
+  EMAIL_STATS_SYNC_TOKEN=<a long random string>
+
+  # the same fifteen-minute schedule that runs the mail sync
+  curl -sS -X POST -H "Authorization: Bearer <token>" http://127.0.0.1:3000/api/email/reconcile
+  ```
+
+  A run costs **one** Brevo request per campaign whose report has not moved since last time (a hash of
+  the report short-circuits it), and queues one export per non-empty subset when it has. Exports are
+  asynchronous on Brevo's side, so the run that asks is usually not the run that downloads — the next
+  one collects them, which is why a newly sent campaign's per-recipient detail can lag by one cycle.
+  `npm run email:reconcile` does a single pull by hand and prints what it found; **Refresh from
+  Brevo** on a campaign page runs the same code and waits a few seconds for the exports. Nothing
+  between Brevo and this CRM is reachable from outside, so no webhook has to be registered — and the
+  button that would register one refuses, explaining why rather than leaving a webhook that fails
+  every delivery.
+
+  **On RCM-APP01 nothing runs this yet**, so statistics only move when somebody presses the button or
+  runs the command. The job is one line when it is wanted — `scripts/lib/load-env.mjs` resolves `.env`
+  from the script's own folder, so no `cd` is needed and the token never appears in the task's command
+  line (which Task Manager and the event log both show):
+
+  ```powershell
+  schtasks /Create /F /TN 'CuroEmailReconcile' /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST `
+    /TR '"C:\Program Files\nodejs\node.exe" "C:\inetpub\wwwroot\new_curo\scripts\email-reconcile.mjs"'
+
+  schtasks /Run /TN 'CuroEmailReconcile'          # prove it once, by hand
+  ```
+
+  Fifteen minutes matches Brevo's own reporting lag; a fifth of that only spends requests. The command
+  exits non-zero when the pull fails, so *Last Run Result* goes red instead of the numbers going quietly
+  stale. `CuroMailTick` is not a home for it: one is a mail sweep, the other talks to Brevo, and a slow
+  export download must not hold the mail mirror back. If you schedule the route with `curl` rather than
+  the script, send a body (`-d ''`): a POST with no `Content-Length` is answered **411** by IIS before the
+  app ever sees it, while the script's `fetch` sets the header itself and the loopback address has no IIS
+  in front of it at all.
+- **The unsubscribe link is Brevo's, not ours.** Every campaign footer carries Brevo's
+  `{{ unsubscribe }}` merge tag (`lib/email/render.ts`) rather than a URL this app builds: Brevo
+  substitutes it per recipient, hosts the page itself, and records the click against the contact —
+  which is the only place an unsubscribe *can* be recorded when nothing outside the office network
+  can reach this CRM. The deployed campaign that got this wrong is the reason the rule is written
+  down here: it shipped `https://crm.recman.com/unsubscribe?e={{ contact.EMAIL }}` from a build
+  older than the merge-tag change, Brevo never substituted the tag, and the footer link went
+  nowhere. `npm run email:check-footer` reads the newest sent campaign back from Brevo and prints
+  every unsubscribe href with a ✅ / ⚠️ / ❌ verdict (`--id <n>` for a specific one); run it after a
+  one-recipient send and after any change to the footer. A sent campaign cannot be edited, so a
+  wrong link means: deploy, then send again.
+- **An unsubscribe arrives with the statistics.** The click lands in Brevo's recipient export, and
+  the pull described above folds it into `email_marketing_subscriptions` (`status='unsubscribed'`,
+  `source='webhook'`) on its next run; from then on the composer counts the address as skipped.
+  That is bounded by the same 30-day window the pull walks (`--days`, up to 365): a click on an
+  older campaign is not copied here — Brevo's own blacklist still stops the address, so the cost is
+  a list that disagrees with Brevo, never a second mailing.
+- **Send test** is the one message that does not get the merge tag, because it is transactional and
+  has nothing to resolve it: it links to this app's `/unsubscribe` page — and when `APP_URL` does
+  not resolve from the internet (the same `publicOriginProblem` check the webhook button makes) the
+  footer carries no link at all and says so, rather than a link nobody can open.
 - **The schedule copies every folder**, where a screen copies the one it is showing. That is the whole
   reason it exists: a folder only refreshes on a page view, and nobody opens Archive, so Archive would
   only ever be as current as the last time somebody looked. Deleted Items is still left alone — the
@@ -845,8 +990,10 @@ behind all four** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
 #### The listener (`npm run mail:listen`)
 
 Everything above *pulls*: a page view or a timer asks the server what it has. `scripts/mail-listen.mjs` is
-the one thing that is *pushed*, and it is what turns "five minutes" into "three seconds". On the server it
-is the second NSSM service, `CuroMailListen` (step 7).
+the one thing that is *pushed*, and it is what turns "five minutes" into "three seconds". It can run two
+ways: as a resident process (the optional `CuroMailListen` NSSM service) or as the `--once` sweep under
+Task Scheduler. RCM-APP01 runs the sweep — `CuroMailTick`, every five minutes — so on that server "seconds"
+is "up to five minutes", and nothing holds an IMAP connection open overnight. Step 7 installs either.
 
 - **One IMAP `IDLE` session per mailbox**, re-armed for ever: the client breaks and re-arms IDLE every four
   minutes (`maxIdleTime`), because a server may close a session that has idled for about half an hour —
@@ -997,7 +1144,7 @@ no socket from a server to a closed browser. It is `lib/mail-notify-core.ts` for
   explicit `application/javascript` content type, because a proxy that guesses `text/plain` makes the
   browser refuse to register it — silently.
 
-**Setting it up** (once per deployment; the app must be served over **HTTPS** — `http://server:3001` will
+**Setting it up** (once per deployment; the app must be served over **HTTPS** — `http://server:3000` will
 not do, because browsers only grant a service worker on a secure origin):
 
 ```powershell
@@ -1006,7 +1153,9 @@ npm run mail:gen-vapid        # MAIL_VAPID_PUBLIC_KEY / MAIL_VAPID_PRIVATE_KEY /
 npm run db:migrate-mail-push  # creates the two tables and reports whether the keys are configured
 ```
 
-then restart `CuroCRM` (new `.env`) and `CuroMailListen` (new code). Then press **Enable desktop alerts**
+then restart `NewCuro` so the new `.env` is read. If the optional `CuroMailListen` service is installed it
+needs a restart too (new code); the `CuroMailTick` sweep picks new code up on its own next run. Then press
+**Enable desktop alerts**
 in the bell's panel on each browser that wants them.
 
 - **The key pair is per deployment, and replacing it invalidates every subscription** — every browser has
@@ -1030,9 +1179,10 @@ in the bell's panel on each browser that wants them.
 | `/dashboard` | Tinted counters (customers, contacts, communications, the last 30 days), a donut of customers by status and a bar chart of the top industries — both plain SVG, no chart library — a compliance/pipeline watchlist, and the 10 most recent communications. See [Dashboard](#dashboard) |
 | `/mail` | The mailbox as the CRM mirrors it: a rail of folders with their unread counts, a searchable page of envelopes, and a reading pane whose body is downloaded the first time a message is opened. Opening a message marks it read on the server, and Mark as unread in the reading pane puts it back. Delete and Restore on every row (and in the reading pane) are `MOVE`s to and from Deleted Items, with a 14-day hold. See [Mail](#mail) |
 | `/customers` | Flexible data table (TanStack Table v9): per-column filters, sortable headers, whole-row click-through, column picker, bulk archive and per-user saved views |
-| `/customers/new` | Create a customer (shared form; the account number is allocated automatically) |
+| `/customers/new` | Create a customer (shared form; the account number is allocated automatically). The account name checks for duplicates as you type, and a same-name, same-postcode account cannot be created without ticking "I've checked — this is a separate account" — see [Duplicate customers](#duplicate-customers) |
 | `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents (upload, preview, download, mark for deletion) |
 | `/customers/[id]/edit` | Edit the customer and its primary address with the same form |
+| `/customers/duplicates` | Read-only review of suspected duplicate customers, tiered A–E and filterable by tier and free text — see [Duplicate customers](#duplicate-customers) |
 | `/customers/archived` | **Administrators only**: review archived customers, restore them or delete them permanently |
 | `/contacts` | Contacts table (same registry as `/customers`): per-column filters, sortable headers, whole-row click-through, column picker and a checkbox column with bulk delete — every row shows the customer it is attached to |
 | `/contacts/new` | Create a contact and attach it to a customer (`?customer=<id>` pre-attaches one) |
@@ -1258,11 +1408,18 @@ does to the folder.
 | `npm run db:migrate-mail-signature` | Idempotently add `exchange_mailboxes.signature_html` — the signature each mailbox's mail carries, one `mediumtext` column, `NULL` until one is written on Settings → Mailboxes (reads `scripts/sql/018_mail_signature.sql`). Nothing else reads or writes it, so a deployment without a signature behaves exactly as before |
 | `npm run db:migrate-user-job-title` | Idempotently add `users.job_title` — the line the email signature prints under a name, one `varchar(120)` column, `NULL` until one is written on Settings → Users (reads `scripts/sql/019_user_job_title.sql`). **Run it before deploying the code**: sign-in selects the new column. A signature whose `{{job_title}}` has no value just leaves that line out |
 | `npm run db:migrate-user-names` | Idempotently add `users.first_name` / `users.last_name` — the two halves of a person's name, `varchar(80)` each, and then split every stored `name` into them (reads `scripts/sql/020_user_names.sql`). `users.name` stays and is written as first + last on every save, so every screen that shows a person in one cell reads it unchanged, while the email signature's `{{name}}` prints the two parts. **Run it before deploying the code**: sign-in selects both columns. A surname is optional — an account with only a first name prints that alone |
+| `npm run db:migrate-mail-addresses` | Idempotently create `customer_email_addresses` — every address a customer or one of its contacts has been reachable at, open (`valid_to IS NULL`) for the one they use now. It is what keeps mail from an address somebody has since changed reaching their Emails tab, and it is written by `updateCustomer` / `updateContact` in the same transaction as the edit (reads `scripts/sql/021_mail_address_history.sql`). Seeds an open row for every customer and contact that has an address today, and closes the ones the activity trail remembers. **Run it before deploying the code**: customer and contact saves, the sync and `mail:backfill-links` all read or write it |
 | `npm run mail:check -- --host <server> --user <login>` | Prove one mailbox over IMAP without touching the database: prints the server's capabilities and sign-in mechanisms, every folder with its uidValidity/uidNext, and the folder a sent copy would be filed to. Password comes from `MAIL_CHECK_PASSWORD` (or `.env`) so it stays out of the shell history. `--port`, `--starttls` and `--no-verify-tls` are available |
 | `npm run mail:sync` | Mirror a mailbox into `mail_folders` / `mail_messages` / `mail_attachments` — INBOX only unless `--all-folders` or `--folder <path>` (repeatable). Every mail folder is *listed* in the rail whether or not it is copied, and Calendar, Contacts, Tasks, Notes, Journal, Outbox and the Sync Issues tree are skipped entirely (`lib/exchange/folder-kind.ts`); Deleted Items is listed but not copied unless `--with-trash`. Reads from the stored watermark forwards, so it is re-runnable at any frequency; `--full` re-reads from UID 1, `--limit <n>` takes the oldest n, `--no-snippets` skips the 12 kB per message that produces the preview, and `--dry-run` connects and reads without writing. It also reconciles: a message deleted or moved in Outlook is forgotten here (IMAP has no "this left the folder" notification, only the current list of UIDs), and a trash pointer past its 14-day hold — or whose message has left Deleted Items — is dropped. `--no-reconcile` turns that off. The sync itself never changes a flag (`BODY.PEEK`), though it does record `is_seen` on every row it reads — opening a message is what sets `\Seen`, in `lib/mail-read.ts` — and a folder that fails keeps its watermark so the next run retries it |
+| `npm run mail:backfill-links` | File the mail already in the mirror under the customer it belongs to, with the same three steps the sync applies as mail arrives: a live contact's address, then the account's own address, then an address a record has since replaced (`customer_email_addresses`, so run `db:migrate-mail-addresses` first). `--mailbox <address\|id>` limits it to one mailbox and `--dry-run` counts what it would do inside a transaction it rolls back. Only rows with no customer are touched, so it is safe to run again at any time — a message linked by hand or filed from a quote keeps its link |
+| `npm run mail:check-linking` | Exercise the rule behind all of the above against the database: which customer a set of recipients belongs to, what an address edit writes to `customer_email_addresses` (old row closed, new row open, saving the same address again a no-op), and that an address a record has since replaced still resolves — plus every branch of the send path (`lib/data/mail-linking.ts`), including a named contact of a *different* customer being ignored and a message the sync already linked keeping its customer. It also runs the mirror's own statements (`lib/exchange/mail-mirror-sql.ts`) over fixtures and compares the answer with what `ownerForAddresses` says, so the sync and the send path cannot drift apart — including a tie between two history rows for one address, a batch of several ids, and a `To`/`Cc` list written with stray spaces, a tab and mixed case. It compiles that module with the repo's TypeScript compiler and stands in for its three imports, then drives it inside one transaction that is always rolled back: it writes its own mailbox, folder, customers and messages, so it needs no fixtures and leaves nothing behind. One line per check; exits non-zero on the first thing that disagrees |
 | `npm run mail:listen` | Keep the mirror current *while mail arrives*: one IMAP `IDLE` session per mailbox, a run on every `exists` / `expunge` (INBOX + Sent Items, reconciled, after `--debounce` seconds), and a full sweep of every folder every `--interval` (default 300 s). `--once` sweeps each mailbox once and exits; `--mailbox`, `--max-runs`, `--stagger` and `--verbose` are covered in [The listener](#the-listener-npm-run-maillisten) |
+| `npm run email:reconcile` | Pull campaign statistics from Brevo, once, by hand: `GET /emailCampaigns/{id}` for the report, then Brevo's recipient export for the per-recipient detail, folded in through the same code the webhook runs (so an unsubscribe written from the export lands in `email_marketing_subscriptions`). `--days <n>` widens the window it walks (default 30, at most 365 — that window is what bounds consent as well as numbers) and `--limit <n>` caps how many campaigns it takes |
+| `npm run email:check-footer` | Ask Brevo whether a sent campaign's unsubscribe link works: decrypts the stored key with `EMAIL_SECRET_KEY`, reads the newest sent campaign (or `--id <n>`, and `--limit <n>` when no id is given) and prints every `unsubscribe` href in its stored `htmlContent` with a verdict — ✅ Brevo's own domain (the `{{ unsubscribe }}` merge tag resolved), ⚠️ some other host, ❌ the literal tag or this app's own `/unsubscribe` route on a host the internet cannot reach (a build older than the merge-tag change). Also prints the campaign's `header` / `footer` settings and the links Brevo tracked. Two GETs and one SELECT: read-only, exits non-zero when the link is broken |
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-custom-fields` | Idempotently create the administrator-defined field tables — `custom_fields`, `custom_field_options`, `custom_field_values` (reads `scripts/sql/017_custom_fields.sql`). Touches no existing row, so it is safe on a live database |
+| `npm run db:migrate-customer-duplicates` | Idempotently add the two indexes the duplicate lookup reads — `customers.name` (deliberately **not** unique: the Vtiger import has real same-name accounts at different postcodes) and `customers.email` (reads `scripts/sql/022_customer_duplicate_index.sql`). No row is rewritten |
+| `npm run db:check-duplicates` | Print the suspected duplicate groups from the database with the same rules the screen and the form use: tier counts, then Tier A (`--all` for every tier, `--tier=B\|C\|D\|E`, `--json`). Exits 1 while any Tier A group exists, because that is what the create form blocks on — see [Duplicate customers](#duplicate-customers) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
 | `npm run db:backfill-vtiger` | Fill status/industry/addresses/assignment/admins from Vtiger (`--status`, `--industry`, `--addresses`, `--assignment`, `--admins`, `--dry-run`). Re-runnable, and the repair tool to run after `node migration_plan.js --reset=YES` recreates customers |
@@ -1270,17 +1427,29 @@ does to the folder.
 
 ## Deploying to the Windows server
 
-The CRM runs on the Windows app server as **two [NSSM](https://nssm.cc/) services**: `CuroCRM` wrapping
-`next start`, behind the reverse proxy that serves `crm.recman.com`, and `CuroMailListen` wrapping the IMAP
-`IDLE` listener that makes new mail appear in seconds. **Task Scheduler** posts `/api/mail/sync` every
-fifteen minutes underneath that, as the net the listener cannot be — a process that is not running. Nothing
+The CRM runs on the Windows app server as **one [NSSM](https://nssm.cc/) service** — `NewCuro`, which
+wraps `npm start`, hence `next start` — plus an IIS site that reverse-proxies `crm.recman.com` to it. Mail
+is kept warm by `CuroMailTick`, a **Task Scheduler** sweep every five minutes; the resident IMAP `IDLE`
+listener (`CuroMailListen`) is the optional alternative in step 7 and is *not* installed there. Nothing
 here needs Vercel, and no part of the app depends on a request-scoped lifetime: the database pool, the
 single-flight sync map and the document folder all belong to the one long-running process.
 
-The commands below assume the app lives in `C:\inetpub\wwwroot\new curo` — the path it is deployed to,
-which contains a space, so everything below quotes it — and that the app listens on port `3001` (the
-transport bridge keeps `3000`). Change both if the proxy forwards somewhere else, and keep the port in
-step with `scripts/mail-sync-task.cmd`.
+That is the whole shape of a deployment, and it is worth reading twice, because a rebuild only replaces the
+middle of it:
+
+| Piece | On RCM-APP01 |
+| --- | --- |
+| Source tree, `.env`, `node_modules`, `package.json` | `C:\inetpub\wwwroot\new_curo` — the site's physical path *and* the service's `AppDirectory`. The web root and the source tree are the same folder, which is why `web.config` hides `.env`, `.git` and `node_modules` from IIS |
+| `.next/` | Built **here**, on the server, and served by `next start` on **port 3000** |
+| Reverse proxy | IIS site *crm.recman.com ssl* (`*:443:crm.recman.com`), its `web.config` rewriting every request to `http://127.0.0.1:3000/{R:1}` after an HTTP→HTTPS redirect rule |
+| Service | `NewCuro` (NSSM) → `C:\Program Files\nodejs\npm.cmd start`, `AppDirectory` the app folder, stdout/stderr to `logs\service.log` and `logs\service-error.log` |
+| Scheduled job | `CuroMailTick` → `scripts\mail-listen-task.cmd`, every 5 minutes, as `SYSTEM` |
+| Not installed | `CuroMailListen` (step 7), and the fifteen-minute `/api/mail/sync` task (step 8). `/api/email/reconcile` has no schedule either — run `npm run email:reconcile` by hand until one exists |
+
+The commands below use the real path, `C:\inetpub\wwwroot\new_curo`, and port `3000`. Neither is
+incidental: the site's `web.config` hard-codes `3000`, and `AppDirectory` is where `.env` and `private\`
+are resolved from. If the proxy forwards somewhere else, change all three together — `web.config`,
+`scripts\mail-sync-task.cmd` (`PORT=`) and the app's own port.
 
 ### 1. What has to be on the server
 
@@ -1295,14 +1464,33 @@ A build is not just `.next`. Each of these is load-bearing:
 | `.env` | Loaded from the app folder at startup. Nothing in this app uses `NEXT_PUBLIC_*`, so **an env change needs a service restart, not a rebuild** |
 | `public/` | Logos and static assets — not part of `.next` |
 | `private/customer-documents/` | Uploaded customer paperwork, on disk rather than in MySQL. Created on first upload, so it needs to exist (and be writable) where `DOCUMENT_STORAGE_ROOT` points — by default `<app>\private\customer-documents` |
-| `scripts/`, `lib/`, `app/`, `components/`, `proxy.ts` … | Source. Not needed by `next start`, but copy the tree so the server matches git and the commands below can run there |
-| `scripts/mail-sync-task.cmd`, `mail-sync.headers` | The scheduled sync (step 8) |
+| `scripts/`, `lib/`, `app/`, `components/`, `public/`, `proxy.ts`, `next.config.ts`, `package.json` … | Source — **not optional**, even though `next start` never reads a line of it. A rebuild on the server compiles whatever is in these folders, so a tree that was quietly left behind produces a build of the *old* code, and the deploy looks successful while it ships the bug you thought you fixed. `package.json` belongs on this line for the same reason: it carries the script aliases, and a stale copy answers `npm run email:check-footer` with *Missing script* |
+| `scripts/mail-sync-task.cmd`, `mail-sync.headers` | The optional fifteen-minute sync (step 8). Not installed on RCM-APP01 — `CuroMailTick` already sweeps every five — and its `PORT=` must match the app |
 | `scripts/mail-listen.mjs` | The IDLE listener (step 7). It is a script, not a build artifact: no `.next` involvement |
 | `scripts/mail-listen-task.cmd` | The scheduled sweep that does the same job without a service (`CuroMailTick`, end of step 7). It is what announces new mail on RCM-APP01, so a deploy that forgets it leaves the bell and the mirror working and the desktop alerts silent |
 
 `scripts/` matters for more than tidiness: `npm run db:migrate-*`, `npm run mail:check` and
 `npm run mail:sync` run TypeScript from source through Node's type stripping, so they only work on
 the server when `scripts/` and `lib/` are both there.
+
+**Copying a build is not the same as updating a source tree, and the difference is invisible until the next
+rebuild.** The two drift silently: `.next` is what serves traffic, so a new build dropped on top of an old
+tree looks perfect — right up to the day somebody runs `npm run build` on the server and it compiles source
+from months ago. That is not hypothetical; it is how a hard-coded `?e={{ contact.EMAIL }}` unsubscribe link
+and three missing `npm run` aliases survived a deploy on RCM-APP01. After copying the tree, prove it is the
+tree you built from before you call the deploy done:
+
+```powershell
+cd 'C:\inetpub\wwwroot\new_curo'
+
+# a marker from the code you just shipped — no output means the tree is stale
+Select-String -Path lib\email\render.ts -Pattern 'BREVO_UNSUBSCRIBE_TAG'
+
+# the aliases the deployment is supposed to have
+npm run                       # lists email:reconcile, email:check-footer, mail:repoint …
+```
+
+Both are cheap, and both read the copy on the server rather than the one on your laptop.
 
 ### 2. Repair the links in `.next`
 
@@ -1333,7 +1521,7 @@ portability one.
 Run this **after copying the build, and after every rebuild**, before the service starts:
 
 ```powershell
-cd 'C:\inetpub\wwwroot\new curo'
+cd 'C:\inetpub\wwwroot\new_curo'
 npm run deploy:links
 ```
 
@@ -1356,7 +1544,7 @@ Test-Path '.next\node_modules\pino-*\package.json'          # True
 Get-ChildItem '.next\node_modules' -Force | Select-Object Name, LinkType, Target
 ```
 
-`LinkType` should read `Junction` and `Target` should sit under `C:\inetpub\wwwroot\new curo\node_modules`.
+`LinkType` should read `Junction` and `Target` should sit under `C:\inetpub\wwwroot\new_curo\node_modules`.
 A blank `LinkType`, or a `Target` still saying `D:\...`, is the bug this step fixes.
 
 The durable fix, for when the copy becomes a pipeline rather than a hand-copy, is `output: 'standalone'`
@@ -1379,9 +1567,10 @@ hurts:
 | --- | --- |
 | `EMAIL_SECRET_KEY` | ⚠️ **The same key the mailboxes were saved with.** Mailbox passwords, the Brevo key and the webhook token are all sealed with it (AES-256-GCM). A different key on the server means every mailbox reports *"The stored password could not be decrypted with EMAIL_SECRET_KEY"* and each one has to be retyped on `/settings/mailboxes` |
 | `NEW_DB_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_NAME` | The MySQL the app uses. Outbound only — MySQL does not have to be on the app server |
-| `APP_URL` | `https://crm.recman.com`. Unsubscribe links and webhook registration refuse a loopback origin |
+| `APP_URL` | `https://crm.recman.com`. The public origin links are built from. Registering the Brevo webhook also resolves this name from the internet and refuses when it does not resolve — which is the case on the office network, so statistics are **pulled** from Brevo instead (`POST /api/email/reconcile`, `npm run email:reconcile`) |
 | `JWT_SECRET` | Copy it from the old deployment, or every session is dropped at cut-over |
 | `MAIL_SYNC_TOKEN` | A long random string; the schedule presents it as a bearer token. Empty means `/api/mail/sync` answers **503** and no schedule can run. `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
+| `EMAIL_STATS_SYNC_TOKEN` | Optional. The bearer token for `POST /api/email/reconcile`, which pulls Brevo's campaign reports. Empty falls back to `MAIL_SYNC_TOKEN`, so one scheduled job can do both. Both empty means the route answers **503** |
 | `MAIL_VIEW_SYNC_SECONDS` | Leave unset (60). `0` syncs on every page view, which is one IMAP session per render |
 | `MAIL_VAPID_PUBLIC_KEY` / `MAIL_VAPID_PRIVATE_KEY` / `MAIL_PUSH_SUBJECT` | Desktop alerts. `npm run mail:gen-vapid` prints all three; the subject is a `mailto:` address Apple insists on. **A fresh pair per deployment** — replacing it later makes every browser re-subscribe — and the app must be served over HTTPS, or no browser will register the service worker. Unset means the bell and the toasts still work and desktop alerts stay off |
 | `MAIL_PUSH_ENABLED` | Leave unset (on). `0` keeps the keys and stops sending, which is the switch to reach for when a push service is unreachable and `mail_notifications.error` is full of it |
@@ -1391,22 +1580,25 @@ hurts:
 | `SMTP_*`, `BREVO_*`, `MAIL_CHECK_PASSWORD` | Only the ones the features in use need; see `.env.example` |
 
 Do **not** set `NODE_ENV`: `next start` sets it to `production`, which is what makes the session
-cookie `Secure`. Opening the app over plain `http://server:3001` then looks like a sign-in that does
+cookie `Secure`. Opening the app over plain `http://server:3000` then looks like a sign-in that does
 not stick — browse `https://crm.recman.com`.
 
 ### 5. Database
 
-Run the migrations in `scripts/sql/` order — `001` … `020` — against the deployed database. All of
-them are idempotent. `db:migrate-visibility`, `db:migrate-mail-trash`, `db:migrate-user-job-title` and
-`db:migrate-user-names` **must** run before the new code, because sign-in selects the columns they add:
+Run the migrations in `scripts/sql/` order — `001` … `021` — against the deployed database. All of
+them are idempotent. `db:migrate-visibility`, `db:migrate-mail-trash`, `db:migrate-user-job-title`,
+`db:migrate-user-names` and `db:migrate-mail-addresses` **must** run before the new code, because
+sign-in selects the columns they add and a customer or contact save writes the last one:
 
 ```powershell
 foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:migrate-catalogue',
                'db:migrate-quote-builder','db:migrate-quote-deletion','db:migrate-reports',
                'db:migrate-transport-bridge','db:migrate-visibility','db:migrate-campaigns',
-               'db:migrate-exchange','db:migrate-webhook-id','db:migrate-documents',
+               'db:migrate-campaign-stats','db:migrate-exchange','db:migrate-webhook-id',
+               'db:migrate-documents',
                'db:migrate-mail','db:migrate-mail-trash','db:migrate-mail-push',
-               'db:migrate-mail-signature','db:migrate-user-job-title','db:migrate-user-names') {
+               'db:migrate-mail-signature','db:migrate-mail-addresses','db:migrate-user-job-title',
+               'db:migrate-user-names') {
   Write-Host "== $s"; npm run $s
 }
 npm run db:seed-lookups
@@ -1416,6 +1608,12 @@ npm run db:seed-lookups
 the in-app toasts work, and the push routes answer 500 the first time somebody presses **Enable desktop
 alerts**. Its own summary says whether a VAPID key pair is configured, which is the other half of that
 feature.
+`db:migrate-mail-addresses` seeds `customer_email_addresses` from the addresses on record today and
+from the ones `customer_activity` remembers, but the mail already in the mirror was filed before the
+rule existed: run `npm run mail:backfill-links` once after it (it only touches rows with no customer,
+so it is safe to repeat) and then `npm run mail:check-linking`, which proves the whole rule on this
+database — three steps of address matching, an address edit closing the old row and opening the new
+one, and the send path's own decisions — inside a transaction it rolls back.
 
 The mail mirror is not created by a migration: `exchange_mailboxes` rows carry the sealed IMAP
 password and the `sync_enabled = 1` / `is_active = 1` pair the listener and the schedule both filter on. A
@@ -1423,64 +1621,89 @@ mailbox that exists only on the old database has to be added on `/settings/mailb
 
 ### 6. The service (NSSM)
 
+RCM-APP01 runs it as `NewCuro`. The shape to aim for is `node.exe` wrapping the `next` bin; the notes
+after the block say where the live service differs, so that `nssm get` output does not contradict this page.
+
 ```powershell
-$app  = 'C:\inetpub\wwwroot\new curo'
+$app  = 'C:\inetpub\wwwroot\new_curo'
 $node = 'C:\Program Files\nodejs\node.exe'
-$nssm = 'C:\tools\nssm\nssm.exe'
+$nssm = 'C:\tools\nssm\nssm.exe'      # copy nssm.exe here; it is not on PATH as a command
 
 New-Item -ItemType Directory -Force "$app\logs" | Out-Null
 
-# The folder name has a space in it, so the next bin is quoted inside the
-# parameter string: NSSM splits AppParameters on spaces and honours "...".
+# No -p: `next start` listens on 3000, which is the port web.config forwards to. A -p that
+# disagrees with web.config is a 502 in front of a perfectly healthy service.
 $next = '"' + $app + '\node_modules\next\dist\bin\next"'
 
-& $nssm install CuroCRM $node
-& $nssm set CuroCRM AppParameters       "$next start -p 3001"
-& $nssm set CuroCRM AppDirectory        $app
-& $nssm set CuroCRM DisplayName         'Curo CRM'
-& $nssm set CuroCRM Start               SERVICE_AUTO_START
-& $nssm set CuroCRM AppStdout           "$app\logs\service.log"
-& $nssm set CuroCRM AppStderr           "$app\logs\service-error.log"
-& $nssm set CuroCRM AppRotateFiles      1
-& $nssm set CuroCRM AppRotateOnline     1
-& $nssm set CuroCRM AppRotateBytes      10485760
-& $nssm set CuroCRM AppExit Default     Restart
-& $nssm set CuroCRM AppRestartDelay     5000
-& $nssm set CuroCRM AppStopMethodConsole 3000
+& $nssm install NewCuro $node
+& $nssm set NewCuro AppParameters       "$next start"
+& $nssm set NewCuro AppDirectory        $app
+& $nssm set NewCuro DisplayName         'New Curo CRM'
+& $nssm set NewCuro Start               SERVICE_AUTO_START
+& $nssm set NewCuro AppStdout           "$app\logs\service.log"
+& $nssm set NewCuro AppStderr           "$app\logs\service-error.log"
+& $nssm set NewCuro AppRotateFiles      1
+& $nssm set NewCuro AppRotateOnline     1
+& $nssm set NewCuro AppRotateBytes      10485760
+& $nssm set NewCuro AppExit Default     Restart
+& $nssm set NewCuro AppRestartDelay     5000
+& $nssm set NewCuro AppStopMethodConsole 3000
 
-& $nssm start CuroCRM
-& $nssm status CuroCRM        # SERVICE_RUNNING
+& $nssm start NewCuro
+& $nssm status NewCuro        # SERVICE_RUNNING
 ```
+
+When the service already exists, `nssm set` is how it is changed, and `nssm get NewCuro AppParameters`
+(`AppDirectory`, `AppStdout`, …) echoes what is stored — the same values `sc.exe qc NewCuro` shows through
+the Service Control Manager. On RCM-APP01 those stored values are `Application =
+C:\Program Files\nodejs\npm.cmd` with `AppParameters = start`: also valid, and it is what is running, but
+read the first note before copying it.
 
 Four details that are not obvious, and all four cost an evening if missed:
 
 - **Point NSSM at `node.exe` and the `next` bin, never at `npm.cmd`.** With `npm.cmd` the tracked
   process is npm and the server is an untracked grandchild: stop leaves the port held by an orphan,
   the service then looks "running but broken", and `AppExit … Restart` never fires because npm's exit
-  code is not the server's.
-- **The path contains a space, so `AppParameters` quotes the `next` bin.** Unquoted, NSSM hands node
-  `C:\inetpub\wwwroot\new` and the service dies on `Cannot find module '…\new'` — nothing to do with
-  this app. `nssm get CuroCRM AppParameters` should echo `"C:\inetpub\wwwroot\new curo\node_modules\next\dist\bin\next" start -p 3001`.
+  code is not the server's. RCM-APP01 is on `npm.cmd` today, so a restart there can leave the old
+  process holding 3000 — if the port looks busy after a stop, that is why
+  (`Get-CimInstance Win32_Process -Filter "Name='node.exe'"` and look for the one that is not the
+  service's).
+- **Quote the `next` bin inside `AppParameters`.** NSSM splits on spaces and honours `"..."`, so this
+  costs nothing and survives a folder name with a space in it — the previous deployment lived in
+  `…\wwwroot\new curo`, and unquoted it handed node `C:\inetpub\wwwroot\new`.
+  `nssm get NewCuro AppParameters` should echo what you set, quotes included.
 - **`AppDirectory` is load-bearing here.** `.env` is resolved from it, and
   `lib/document-storage.ts` writes `private/customer-documents` relative to `process.cwd()` — the
   wrong directory means "missing NEW_DB_*" or documents landing in `C:\Windows\System32`.
 - **Bind stays on all interfaces** (the default), so a reverse proxy on another machine can reach it.
-  Open the firewall only to the proxy's address; this port must never face the internet directly.
+  Open the firewall only to the proxy's address; this port must never face the internet directly. On
+  RCM-APP01 the proxy is IIS on the same box, so 3000 needs no firewall rule at all.
 
 `LocalSystem` is enough for outbound MySQL, IMAP and SMTP. Use a domain account
-(`nssm set CuroCRM ObjectName "DOMAIN\svc_curo" "<password>"`) when MySQL grants are host+user
+(`nssm set NewCuro ObjectName "DOMAIN\svc_curo" "<password>"`) when MySQL grants are host+user
 restricted or `DOCUMENT_STORAGE_ROOT` is a UNC path.
 
-After editing `.env`: `nssm restart CuroCRM`. A rebuild is only needed when code changes.
-
-### 7. The mail listener (NSSM)
-
-`CuroCRM` serves the app; `CuroMailListen` is what makes new mail appear in seconds rather than at the next
-poll. Same pattern as step 6 — node plus one script, never `npm.cmd` — and it needs the same `.env` for
-the same reason: it decrypts the stored IMAP password itself, with `EMAIL_SECRET_KEY`.
+After editing `.env`, restart the service. A rebuild is only needed when code changes.
 
 ```powershell
-$app    = 'C:\inetpub\wwwroot\new curo'
+Restart-Service NewCuro                                        # here
+Get-Service -ComputerName RCM-APP01 NewCuro | Restart-Service  # from a workstation
+```
+
+`Restart-Service` has no `-ComputerName` of its own — the remote parameter lives on `Get-Service`, and
+piping its object carries the machine name across.
+
+### 7. The mail listener — the resident service, or the sweep
+
+`NewCuro` serves the app. New mail reaches the sidebar in seconds only if something is *listening*, and
+there are two ways to arrange that; RCM-APP01 chose the second, at the end of this step.
+
+**Option A — the resident `CuroMailListen` service.** Same pattern as step 6 — node plus one script, never
+`npm.cmd` — and it needs the same `.env` for the same reason: it decrypts the stored IMAP password itself,
+with `EMAIL_SECRET_KEY`.
+
+```powershell
+$app    = 'C:\inetpub\wwwroot\new_curo'
 $node   = 'C:\Program Files\nodejs\node.exe'
 $nssm   = 'C:\tools\nssm\nssm.exe'
 $listen = '"' + $app + '\scripts\mail-listen.mjs"'
@@ -1522,13 +1745,14 @@ What is worth knowing about this one:
   crash-looping. `nssm set CuroMailListen DependOnService <the MySQL service name>` makes that explicit.
 - **It reads typescript from source**, like the other scripts (Node's type stripping): `scripts\` and
   `lib\` must be on the server, and the Node major version must match the build machine's.
-- **No build step belongs to it.** Unlike `CuroCRM` it loads `lib\exchange\*.ts` itself, so a rebuild does
+- **No build step belongs to it.** Unlike `NewCuro` it loads `lib\exchange\*.ts` itself, so a rebuild does
   not change it — but editing `scripts/mail-listen.mjs` or `lib/exchange/` does need
-  `nssm restart CuroMailListen` (and `CuroCRM` too, when the file is shared).
+  `nssm restart CuroMailListen` (and `NewCuro` too, when the file is shared).
 - **Log rotation is per service**, so `logs\mail-listen.log` stays small even though the app's log is
   rotated separately. Nothing here writes to stdout except those one-line events.
 
-**If a long-lived service is not wanted**, `scripts\mail-listen-task.cmd` is the same job as a scheduled
+**Option B — the sweep, which is what RCM-APP01 runs.** If a long-lived service is not wanted,
+`scripts\mail-listen-task.cmd` is the same job as a scheduled
 sweep: one `mail-listen.mjs --once` (every folder that holds mail, then exit) followed by
 `mail-notify.mjs --flush-only`, both appended to `logs\mail-listen.log`. Mail is announced within one
 interval rather than within seconds, and nothing can wedge — no socket held open overnight, no service to
@@ -1537,7 +1761,7 @@ passes the sweep's exit code through, so *Last Run Result* goes red when a mailb
 
 ```powershell
 schtasks /Create /F /TN 'CuroMailTick' /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST `
-  /TR 'C:\inetpub\wwwroot\new curo\scripts\mail-listen-task.cmd'
+  /TR 'C:\inetpub\wwwroot\new_curo\scripts\mail-listen-task.cmd'
 
 schtasks /Run /TN 'CuroMailTick'                     # prove it once, by hand
 Get-Content "$app\logs\mail-listen.log" -Tail 20     # "swept fetched N, inserted N", then "flushed: ..."
@@ -1562,7 +1786,7 @@ lives in `mail-sync.headers` beside the app — one line, copied from `mail-sync
 saved as **UTF-8 without a BOM** (a BOM turns the header name into a token nobody can type):
 
 ```powershell
-$app = 'C:\inetpub\wwwroot\new curo'
+$app = 'C:\inetpub\wwwroot\new_curo'
 'Authorization: Bearer <the MAIL_SYNC_TOKEN value>' |
   Set-Content -LiteralPath "$app\mail-sync.headers" -Encoding Ascii -NoNewline
 
@@ -1575,7 +1799,7 @@ Then the task. Create it, then fix the three settings `schtasks` cannot express:
 ```powershell
 # every fifteen minutes, not five: step 7 covers the seconds, this covers its failures
 schtasks /Create /F /TN 'Curo Mail Sync' /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST `
-  /TR '"C:\inetpub\wwwroot\new curo\scripts\mail-sync-task.cmd"'
+  /TR '"C:\inetpub\wwwroot\new_curo\scripts\mail-sync-task.cmd"'
 
 schtasks /Run /TN 'Curo Mail Sync'      # prove it once, by hand
 Get-Content "$app\logs\mail-sync.log" -Tail 20
@@ -1617,32 +1841,49 @@ npm run mail:check -- --host mail.recman.com --user 'rcm\<login>' --starttls
 
 Then, in this order:
 
-1. `nssm status CuroCRM` → `SERVICE_RUNNING`; `curl.exe -I http://127.0.0.1:3001/login` → `200`.
-2. `curl.exe -s -o NUL -w "%{http_code}" -X POST http://127.0.0.1:3001/api/mail/sync` → `401` (or
+1. `Get-Service NewCuro` → `Running`; `curl.exe -I http://127.0.0.1:3000/login` → `200`, and through the
+   proxy `curl.exe -sk -I https://crm.recman.com/login` → `200`. A healthy service and a broken proxy is a
+   `502` here, and it means `web.config` and the app disagree about the port.
+2. `curl.exe -s -o NUL -w "%{http_code}" -X POST http://127.0.0.1:3000/api/mail/sync` → `401` (or
    `503` while `MAIL_SYNC_TOKEN` is empty), **never `500`**. That route imports `imapflow`, so it is the
    one probe that touches the externals without a session; a `500` with
    `Failed to load external module pino-…` in `logs\service-error.log` means step 2 was skipped.
-3. `nssm status CuroMailListen` → `SERVICE_RUNNING`, and `logs\mail-listen.log` says
-   `🔌 <mailbox>: watching INBOX (N message(s))` followed by one sweep. A `❌` line there names the
-   cause in the same words the settings screen uses.
+3. The mail tick: `schtasks /Run /TN 'CuroMailTick'`, then `Get-Content logs\mail-listen.log -Tail 20` — a
+   `swept fetched N, inserted N` line, then `---- … exit 0 ----`. (If you installed Option A instead:
+   `nssm status CuroMailListen` → `SERVICE_RUNNING`, and `🔌 <mailbox>: watching INBOX (N message(s))`
+   followed by one sweep. A `❌` line names the cause in the same words the settings screen uses.)
 4. Sign in at `https://crm.recman.com` — proves the proxy and `allowedOrigins`.
 5. `/settings/mailboxes` lists the mailbox and its password reads back (the `EMAIL_SECRET_KEY` test).
 6. `/mail` renders the rail and says *Synced just now* (sync-on-view ran on the server).
 7. Open Archive, press **Sync now** (the Server Action path).
-8. Send a message to the mailbox from somewhere else and keep `/mail` open: the row appears within a few
-   seconds, and `logs\mail-listen.log` shows `📬 INBOX n → n+1` then `✅ … inserted 1`. Delete it in
-   Outlook and it shows `🗑️  … lost a message … reconciling` and leaves the list. That pair is the whole
-   point of the listener; if the mail only appears after a reload, IDLE is not reaching the server
-   (a proxy that cuts long-lived connections shows exactly this).
-9. Run `scripts\mail-sync-task.cmd` by hand: `logs\mail-sync.log` shows `folders`, `fetched` and
-   `inserted`; a second run shows `fetched: 0`.
+8. Send a message to the mailbox from somewhere else and keep `/mail` open. With Option A the row appears
+   within seconds; with `CuroMailTick` it appears at the next tick, which is the trade step 7 records.
+   Either way `logs\mail-listen.log` shows `📬 INBOX n → n+1` then `✅ … inserted 1`, and deleting the
+   message in Outlook shows `🗑️  … lost a message … reconciling` as it leaves the list. Mail that only
+   appears after a reload, with Option A installed, means IDLE is not reaching the server — a proxy that
+   cuts long-lived connections looks exactly like that.
+9. If the optional fifteen-minute task of step 8 is installed, run `scripts\mail-sync-task.cmd` by hand:
+   `logs\mail-sync.log` shows `folders`, `fetched` and `inserted`; a second run shows `fetched: 0`.
 10. Open a message, download an attachment, delete a message and restore it.
 11. Send a test mail and confirm it appears in Sent.
-12. Reboot the server: both services return by themselves and the next scheduled tick still succeeds.
+12. **The unsubscribe link**, which is the one thing a recipient sees and the one thing you cannot fix after
+    the fact. Send a campaign to a single address, then read the HTML Brevo actually stored:
+
+    ```powershell
+    npm run email:check-footer -- --id <campaign id>
+    ```
+
+    It wants a `✅` and an href on a `*.sendibm*.com` / `brevo.com` host. A `❌` naming a literal
+    `{{ contact.EMAIL }}` means the build that sent it predates the merge-tag change — the tag is
+    substituted by Brevo at send time and can never be repaired in a campaign already sent. Then click the
+    link from a phone on mobile data (not the office wifi), which is the only honest test of "the internet
+    can reach this", and afterwards `npm run email:reconcile` should show that recipient as unsubscribed.
+13. Reboot the server: `NewCuro` returns by itself (and `CuroMailListen`, if installed), and the next
+    `CuroMailTick` run still succeeds.
 
 A `Cannot find module '<package>-<hex>'` anywhere in that list — `pino-…` on `/mail`, `nodemailer-…`
 when sending — is the copied build having lost its junctions: run step 2 on the server again, then
-`nssm restart CuroCRM`.
+restart the service (step 6).
 
 ## Getting Started
 

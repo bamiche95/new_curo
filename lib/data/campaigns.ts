@@ -787,6 +787,242 @@ export async function getCampaignRecipients(
   };
 }
 
+/** The frozen ids of one audience row, so a correction can be aimed at the right record. */
+export type CampaignRecipientRef = {
+  id: string;
+  campaignId: string;
+  /** The address the campaign was sent to. */
+  email: string;
+  contactId: string | null;
+  customerId: string | null;
+};
+
+/**
+ * The record ids behind one audience row.
+ *
+ * The campaign page's address fixer asks this before writing anything: the ids on the
+ * frozen row are the link between "this address bounced" and "this is the person whose
+ * record has to be corrected", and a Server Action receives only an id from the browser,
+ * so the pair is read here rather than trusted from the form.
+ */
+export async function getCampaignRecipient(
+  recipientId: string
+): Promise<CampaignRecipientRef | null> {
+  await verifySession();
+
+  const row = await queryOne<{
+    id: string;
+    campaign_id: string;
+    email: string;
+    contact_id: string | null;
+    customer_id: string | null;
+  }>(
+    `SELECT id, campaign_id, email, contact_id, customer_id
+       FROM email_campaign_recipients
+      WHERE id = ?
+      LIMIT 1`,
+    [recipientId]
+  );
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    campaignId: row.campaign_id,
+    email: row.email,
+    contactId: row.contact_id,
+    customerId: row.customer_id,
+  };
+}
+
+/**
+ * One bounced address, with the record that can still be corrected.
+ *
+ * `sentTo` is the frozen address — the one that bounced — and `recordEmail` is what the
+ * contact or customer says now. They differ for exactly two reasons, and the row reads the
+ * same either way: somebody already fixed the record, or the campaign was composed against
+ * an address that has since been replaced. Both mean "this bounce is history".
+ */
+export type CampaignBounceRow = {
+  /** The audience row, so the fixer can name the same address the report is about. */
+  recipientId: string;
+  /** The address this campaign was sent to (the one that bounced). */
+  sentTo: string;
+  /** The name frozen onto the audience, used when no record is linked any more. */
+  sentName: string | null;
+  hard: boolean;
+  soft: boolean;
+  /** When the bounce was observed: Brevo's own time, else when the pull wrote it. */
+  at: Date;
+  /** Events of either kind this address produced in this campaign. */
+  eventCount: number;
+  /** The contact the frozen row named, when it still exists. */
+  contactId: string | null;
+  contactName: string | null;
+  /** The customer the frozen row named (or the one the contact now belongs to). */
+  customerId: string | null;
+  customerName: string | null;
+  /** The address the record holds today; null when it has none at all. */
+  recordEmail: string | null;
+  /** True when the record's address is no longer the one that bounced. */
+  fixed: boolean;
+  /** Campaigns this address has hard-bounced in, this one included. */
+  hardCampaigns: number;
+  /** Campaigns this address has soft-bounced in, this one included. */
+  softCampaigns: number;
+  /** `email_marketing_subscriptions.status` for this address, when a row exists. */
+  subscriptionStatus: string | null;
+};
+
+/** A page of bounced addresses, plus the totals that head it. */
+export type CampaignBouncePage = PagedResult<CampaignBounceRow> & {
+  summary: {
+    /** Distinct addresses that bounced at least once in this campaign. */
+    addresses: number;
+    hard: number;
+    soft: number;
+  };
+};
+
+/**
+ * The bounce grouping, repeated wherever a count or a page needs it.
+ *
+ * Bounce *kind* is only on `email_campaign_events` — `email_campaign_recipients.bounced_at`
+ * records that something bounced, not what kind — so the events are grouped per address
+ * here and joined back onto the audience. Addresses are compared lower-cased and trimmed
+ * because Brevo reports them as typed in its own export.
+ */
+const BOUNCE_GROUPS = `
+        SELECT LOWER(TRIM(recipient_email)) AS address,
+               MAX(event = 'hard_bounced')  AS hard,
+               MAX(event = 'soft_bounced')  AS soft,
+               MAX(COALESCE(provider_event_at, created_at)) AS bounced_at,
+               COUNT(*)                     AS event_count
+          FROM email_campaign_events
+         WHERE campaign_id = ?
+           AND event IN ('hard_bounced', 'soft_bounced')
+         GROUP BY LOWER(TRIM(recipient_email))`;
+
+/**
+ * Who bounced in this campaign, and what the record says today.
+ *
+ * This is the report a person acts on, not a statistic: every row is an address that
+ * failed to arrive, the kind of failure, and the contact or customer whose address can be
+ * corrected before the next campaign picks it up again. Nothing here resends anything —
+ * a bounce stays on its audience row as the history of that send.
+ *
+ * The contact wins over the customer when both ids are on the row: a contact's address is
+ * the live one (`contacts.email`) and the account's is the fallback, which is the same
+ * precedence `lib/data/mail-linking` uses to file mail.
+ */
+export async function getCampaignBounces(
+  campaignId: string,
+  input: { page?: number; size?: number } = {}
+): Promise<CampaignBouncePage> {
+  await verifySession();
+
+  const size = Math.min(Math.max(1, input.size ?? 25), 200);
+
+  const counts = await queryOne<{ total: number; hard: number | null; soft: number | null }>(
+    `SELECT COUNT(*)  AS total,
+            SUM(hard) AS hard,
+            SUM(soft) AS soft
+       FROM (${BOUNCE_GROUPS}) b`,
+    [campaignId]
+  );
+  const total = Number(counts?.total ?? 0);
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(Math.max(1, input.page ?? 1), pageCount);
+
+  const summary = {
+    addresses: total,
+    hard: Number(counts?.hard ?? 0),
+    soft: Number(counts?.soft ?? 0),
+  };
+
+  if (total === 0) return { rows: [], total, page, pageCount, summary };
+
+  const rows = await queryRows<{
+    recipient_id: string;
+    sent_to: string;
+    sent_name: string | null;
+    hard: number;
+    soft: number;
+    bounced_at: Date;
+    event_count: number;
+    contact_id: string | null;
+    first_name: string | null;
+    last_name: string | null;
+    contact_email: string | null;
+    customer_id: string | null;
+    customer_name: string | null;
+    customer_email: string | null;
+    subscription_status: string | null;
+    hard_campaigns: number;
+    soft_campaigns: number;
+  }>(
+    `SELECT r.id AS recipient_id, r.email AS sent_to, r.name AS sent_name,
+            b.hard, b.soft, b.bounced_at, b.event_count,
+            ct.id AS contact_id, ct.first_name, ct.last_name, ct.email AS contact_email,
+            cu.id AS customer_id, cu.name AS customer_name, cu.email AS customer_email,
+            s.status AS subscription_status,
+            (SELECT COUNT(DISTINCT e2.campaign_id)
+               FROM email_campaign_events e2
+              WHERE e2.recipient_email = r.email
+                AND e2.event = 'hard_bounced') AS hard_campaigns,
+            (SELECT COUNT(DISTINCT e2.campaign_id)
+               FROM email_campaign_events e2
+              WHERE e2.recipient_email = r.email
+                AND e2.event = 'soft_bounced') AS soft_campaigns
+       FROM email_campaign_recipients r
+       JOIN (${BOUNCE_GROUPS}) b ON b.address = LOWER(TRIM(r.email))
+       LEFT JOIN contacts ct ON ct.id = r.contact_id
+       LEFT JOIN customers cu ON cu.id = COALESCE(ct.customer_id, r.customer_id)
+       LEFT JOIN email_marketing_subscriptions s ON s.email = r.email
+      WHERE r.campaign_id = ?
+      ORDER BY b.bounced_at DESC, r.email ASC
+      LIMIT ? OFFSET ?`,
+    [campaignId, campaignId, size, (page - 1) * size]
+  );
+
+  const normalise = (value: string | null) => (value ?? '').trim().toLowerCase();
+
+  return {
+    rows: rows.map((row) => {
+      // A contact is a person whose own address is the live one; the account's address is
+      // the answer only when no contact is linked, or the linked one has since been deleted.
+      const recordEmail = row.contact_id ? row.contact_email : row.customer_email;
+      const contactName = row.contact_id
+        ? [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || 'Unnamed contact'
+        : null;
+
+      return {
+        recipientId: row.recipient_id,
+        sentTo: row.sent_to,
+        sentName: row.sent_name,
+        hard: Number(row.hard) === 1,
+        soft: Number(row.soft) === 1,
+        at: row.bounced_at,
+        eventCount: Number(row.event_count),
+        contactId: row.contact_id,
+        contactName,
+        customerId: row.customer_id,
+        customerName: row.customer_name,
+        recordEmail,
+        // The record may legitimately have no address any more; that is not "fixed", it is
+        // "nothing left to write to", and the report says so separately.
+        fixed: recordEmail !== null && normalise(recordEmail) !== normalise(row.sent_to),
+        hardCampaigns: Number(row.hard_campaigns),
+        softCampaigns: Number(row.soft_campaigns),
+        subscriptionStatus: row.subscription_status,
+      };
+    }),
+    total,
+    page,
+    pageCount,
+    summary,
+  };
+}
+
 /** The most recent delivery events, newest first — the campaign's own activity trail. */
 export async function getCampaignEvents(
   campaignId: string,

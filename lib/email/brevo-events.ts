@@ -86,8 +86,13 @@ export type WebhookForStanding = {
 };
 
 export type WebhookStanding = {
-  /** `registered` means: right URL, and subscribed to every event that matters. */
-  state: 'registered' | 'missing' | 'mismatch';
+  /**
+   * `registered` means: right URL, and subscribed to every event that matters.
+   * `pulled` means: this CRM is not reachable from the internet, so no webhook can
+   * work — statistics are fetched from Brevo on a schedule instead, and there is
+   * nothing left for an administrator to do.
+   */
+  state: 'registered' | 'missing' | 'mismatch' | 'pulled';
   /** What to do about it, in a sentence. `null` when the state is `registered`. */
   reason: string | null;
 };
@@ -117,9 +122,23 @@ export function describeWebhookStanding(input: {
   expectedUrl: string;
   /** The webhook as Brevo returned it, or `null` when Brevo no longer has it. */
   webhook: WebhookForStanding | null;
+  /**
+   * Set when this CRM's own address cannot be resolved from the internet. A webhook is
+   * then not a missing setup step but the wrong mechanism, and saying "register it"
+   * would send somebody to repeat a step that can never work.
+   */
+  pullable?: boolean;
 }): WebhookStanding {
   const expected = webhookUrlKey(input.expectedUrl);
   const webhook = input.webhook;
+
+  if (!webhook && input.pullable) {
+    return {
+      state: 'pulled',
+      reason:
+        'This CRM is not reachable from the internet, so Brevo cannot post statistics to it. They are pulled from Brevo instead — the campaign page shows Brevo\'s own report, and a scheduled run folds the per-recipient detail in. No webhook is needed.',
+    };
+  }
 
   if (!webhook) {
     return {

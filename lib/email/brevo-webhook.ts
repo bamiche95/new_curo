@@ -36,8 +36,26 @@ import { normaliseBrevoEvent } from '@/lib/email/brevo-events';
 export type BrevoWebhookEvent = {
   event?: string;
   email?: string;
-  /** The campaign's `tag`: the CRM campaign id. */
+  /**
+   * The campaign's `tag`. Preferred when present, but Brevo sends `""` for the campaigns
+   * this CRM creates — the account's plan refuses the option (see `resolveCampaignId`).
+   */
   tag?: string;
+  /** Brevo's own campaign id, which is how an event is matched when there is no tag. */
+  campaign_id?: number | string;
+  /**
+   * The same value as `campaign_id`, spelled the way Brevo's *marketing* payloads
+   * actually spell it. `camp_id` is what arrives, `campaign_id` is what the docs and
+   * the transactional payloads say, and reading only the documented one drops every
+   * real marketing event as "somebody else's campaign".
+   */
+  camp_id?: number | string;
+  /**
+   * The same value, camelCased. Read as a fallback: a key this code misses is an event
+   * silently dropped as "somebody else's campaign", so tolerating both spellings costs
+   * one `??` and removes the risk.
+   */
+  campaignId?: number | string;
   date?: string;
   ts?: number;
   'message-id'?: string;
@@ -158,6 +176,46 @@ export type ApplyWebhookResult = {
 };
 
 /**
+ * Which CRM campaign an event belongs to.
+ *
+ * `tag` is the direct answer, and is preferred when present: this application used to put
+ * its own campaign uuid there. It cannot any more — this Brevo account answers
+ * `405 method_not_allowed "You are not allowed to avail tag option for your campaign"`,
+ * so campaigns are created without one and Brevo reports `"tag": ""` (see
+ * `campaignBody`). The provider's own id is then the only handle, and it is resolved
+ * through `provider_campaign_id`, stored when the campaign was created.
+ *
+ * The id is read as `camp_id` first, because that is the key Brevo's marketing payload
+ * actually carries; `campaign_id` and `campaignId` are kept as fallbacks rather than
+ * trusted as the only spelling.
+ *
+ * Lookups are cached per delivery because one body can hold hundreds of events for the
+ * same campaign, and a miss is cached as firmly as a hit: an event for another tool's
+ * campaign is not ours on the second look either.
+ */
+async function resolveCampaignId(
+  event: BrevoWebhookEvent,
+  cache: Map<string, string | null>
+): Promise<string | null> {
+  const tag = (event.tag ?? '').trim();
+  if (tag) return tag;
+
+  const raw = event.camp_id ?? event.campaign_id ?? event.campaignId;
+  const providerId = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
+  if (!Number.isFinite(providerId) || providerId <= 0) return null;
+
+  const key = String(providerId);
+  if (cache.has(key)) return cache.get(key) ?? null;
+
+  const row = await queryOne<{ id: string }>(
+    'SELECT id FROM email_campaigns WHERE provider_campaign_id = ? LIMIT 1',
+    [providerId]
+  );
+  cache.set(key, row?.id ?? null);
+  return row?.id ?? null;
+}
+
+/**
  * Applies one webhook delivery.
  *
  * The raw body's SHA-256 is claimed first, in a table with a unique index on it, so
@@ -169,6 +227,16 @@ export async function applyBrevoWebhook(input: {
   provider: string;
   bodyHash: string;
   events: BrevoWebhookEvent[];
+  /**
+   * When the CRM learned of an event that carries no provider timestamp of its own.
+   *
+   * A **reconciled** event is one reconstructed from Brevo's export of who opened,
+   * clicked or bounced — that export says *whether*, never *when*. Such an event is
+   * stored with a null `provider_event_at`, because the absence is what makes it
+   * de-duplicate across runs: the same reconciliation twice folds in once. The
+   * recipient's own columns still need a date, and this is it.
+   */
+  observedAt?: Date;
 }): Promise<ApplyWebhookResult> {
   const summary: WebhookApplySummary = {
     received: input.events.length,
@@ -188,6 +256,9 @@ export async function applyBrevoWebhook(input: {
     return { summary: { ...summary, received: 0 }, duplicate: true };
   }
 
+  // One campaign is usually the whole body, so the map turns N lookups into one.
+  const campaignIds = new Map<string, string | null>();
+
   for (const raw of input.events) {
     const email = (raw.email ?? '').trim().toLowerCase();
     const kind = normaliseBrevoEvent(raw.event);
@@ -197,7 +268,7 @@ export async function applyBrevoWebhook(input: {
       continue;
     }
 
-    const campaignId = (raw.tag ?? '').trim() || null;
+    const campaignId = await resolveCampaignId(raw, campaignIds);
     if (!campaignId) {
       // Another tool's campaign in the same account: not ours to record.
       summary.ignored += 1;
@@ -217,6 +288,7 @@ export async function applyBrevoWebhook(input: {
     }
 
     const at = eventTime(raw);
+    const moment = at ?? input.observedAt ?? new Date();
     const messageId = eventMessageId(raw);
 
     // The same provider event, delivered twice: count it, do not apply it again.
@@ -234,7 +306,7 @@ export async function applyBrevoWebhook(input: {
       continue;
     }
 
-    const update = recipientUpdate(kind, at ?? new Date());
+    const update = recipientUpdate(kind, moment);
 
     await withTransaction(async (connection) => {
       await runOn(
@@ -264,7 +336,7 @@ export async function applyBrevoWebhook(input: {
           'last_event = ?',
           'last_event_at = COALESCE(GREATEST(last_event_at, ?), ?)'
         );
-        params.push(kind, at, at);
+        params.push(kind, moment, moment);
 
         await runOn(
           connection,

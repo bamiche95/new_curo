@@ -264,9 +264,10 @@ function ConnectionTools() {
       <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Check the connection</h3>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
         Verifies the saved key with Brevo, reports the credits left, and makes sure the folder
-        campaign lists live in exists. Registering the webhook is the step that makes opens,
-        clicks and bounces appear on a campaign afterwards — Brevo has no screen for a
-        marketing webhook, only an API, so this button is that setup step.
+        campaign lists live in exists. Opens, clicks and bounces reach a campaign one of two ways:
+        by Brevo&apos;s webhook, which needs an address the internet can reach, or — on a CRM that
+        only exists on the office network — by this app pulling Brevo&apos;s report on a schedule.
+        The check reports which one this deployment uses, so there is nothing to guess at.
       </p>
 
       <div className="flex flex-wrap gap-2">
@@ -337,7 +338,17 @@ function ConnectionTools() {
         </p>
       ) : null}
 
-      {check?.webhook && check.webhook.state !== 'registered' ? (
+      {check?.webhook && check.webhook.state === 'pulled' ? (
+        <p
+          role="status"
+          className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+        >
+          <span className="font-semibold">Campaign statistics are pulled from Brevo.</span>{' '}
+          {check.webhook.reason}
+        </p>
+      ) : null}
+
+      {check?.webhook && check.webhook.state !== 'registered' && check.webhook.state !== 'pulled' ? (
         <p
           role="status"
           className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
