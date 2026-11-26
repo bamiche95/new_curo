@@ -36,16 +36,16 @@ function display(column: CustomerColumnKey, customer: CustomerDetail): ReactNode
         return (
           <span className="inline-flex items-center gap-1.5">
             <span>{customer.assigned_group_name}</span>
-            <span className="rounded-full bg-zinc-100 px-1.5 text-[10px] uppercase tracking-wide text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+            <span className="rounded-full bg-[#f3ece2] px-1.5 text-[10px] tracking-wide text-[#8d622c] uppercase">
               group
             </span>
           </span>
         );
       }
-      return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
+      return <span className="text-xs text-[#7d6c58]">—</span>;
     default: {
       const value = CELL_EDIT_VALUES[column](customer);
-      return value === '' ? <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span> : value;
+      return value === '' ? <span className="text-xs text-[#7d6c58]">—</span> : value;
     }
   }
 }
@@ -65,9 +65,11 @@ function EditableField({
   if (!edit) return null;
 
   return (
-    <div className="flex flex-col gap-1 border-b border-zinc-100 py-2 last:border-b-0 dark:border-zinc-900">
-      <dt className="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{definition.label}</dt>
-      <dd className="text-sm text-zinc-700 dark:text-zinc-200">
+    <div className="flex flex-col gap-1 border-b border-[#f2e8db] py-2 last:border-b-0">
+      <dt className="text-[11px] font-semibold tracking-[0.1em] text-[#7d6c58] uppercase">
+        {definition.label}
+      </dt>
+      <dd className="text-sm text-[#3d342c]">
         <EditableCell
           customerId={customer.id}
           column={column}
@@ -144,7 +146,7 @@ export function DetailsTab({
             ))}
           </dl>
           {group.title === 'Primary address' && !customer.address_id ? (
-            <p className="px-5 pb-4 text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="px-5 pb-4 text-xs text-[#7d6c58]">
               This customer has no address yet — fill in Address line to create one.
             </p>
           ) : null}
@@ -163,21 +165,21 @@ export function DetailsTab({
         {addresses.length === 0 ? (
           <EmptyRow>No addresses recorded.</EmptyRow>
         ) : (
-          <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <ul className="divide-y divide-[#f2e8db]">
             {addresses.map((address) => (
-              <li key={address.id} className="px-5 py-4 text-sm">
+              <li key={address.id} className="crm-record-row px-5 py-4 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill tone={address.address_type === 'BILLING' ? 'neutral' : 'warning'}>
                     {address.address_type}
                   </Pill>
                   {address.is_default ? (
-                    <span className="text-xs text-zinc-500 dark:text-zinc-400">Default</span>
+                    <span className="text-xs text-[#7d6c58]">Default</span>
                   ) : null}
                   {address.source === 'VTIGER' ? (
-                    <span className="text-xs text-zinc-400 dark:text-zinc-500">Imported</span>
+                    <span className="text-xs text-[#7d6c58]">Imported</span>
                   ) : null}
                 </div>
-                <p className="mt-2 text-zinc-700 dark:text-zinc-300">{addressLine(address)}</p>
+                <p className="mt-2 text-[#3d342c]">{addressLine(address)}</p>
               </li>
             ))}
           </ul>

@@ -57,6 +57,8 @@ export function ComposeForm({
   html: initialHtml,
   showCcBcc,
   originalFiles,
+  customerId,
+  contactId,
 }: {
   mailboxId: string;
   folderPath: string;
@@ -75,6 +77,13 @@ export function ComposeForm({
   showCcBcc: boolean;
   /** The source message's files, offered on a forward. All of them start ticked. */
   originalFiles: { id: string; filename: string; sizeBytes: number | null }[];
+  /**
+   * The record this window was opened from. Carried, never shown: the send action files the copy
+   * of the message under them (`lib/data/mail-linking`), and nothing a person types here can
+   * change it — a wrong id costs a misplaced row, a lost message it cannot cause.
+   */
+  customerId?: string | null;
+  contactId?: string | null;
 }) {
   const [state, formAction, pending] = useActionState(sendMailAction, NOTHING_SAID);
   const [html, setHtml] = useState(initialHtml);
@@ -109,6 +118,9 @@ export function ComposeForm({
       <input type="hidden" name="q" value={search} />
       <input type="hidden" name="mode" value={mode} />
       <input type="hidden" name="sourceMessageId" value={sourceMessageId ?? ''} />
+      {/* Which record the copy of this message belongs to, if the window was opened from one. */}
+      <input type="hidden" name="customerId" value={customerId ?? ''} />
+      <input type="hidden" name="contactId" value={contactId ?? ''} />
 
       <header className="shrink-0 space-y-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
         <div className="flex items-start justify-between gap-3">

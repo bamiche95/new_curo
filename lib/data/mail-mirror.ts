@@ -696,6 +696,11 @@ export async function saveSentMessage(input: {
  *
  * `linked_by` is the person who pressed Send, not a foreign key the mail server knows anything
  * about: it is what makes a message's presence on a customer's tab explainable six months later.
+ *
+ * `onlyIfUnlinked` is what makes this safe to call *after* the sync has had the same idea: the
+ * statement then refuses a row that already has a customer, so the answer recorded here can never
+ * pull a message off the tab it was linked to. An unlinked row is linked either way, which is the
+ * case every send is in — the copy was inserted a moment ago by `saveSentMessage`.
  */
 export async function linkMailMessage(input: {
   id: string;
@@ -704,15 +709,19 @@ export async function linkMailMessage(input: {
   contactId: string | null;
   /** The user whose send produced this message. */
   linkedBy: string;
-}): Promise<void> {
+  /** Leave a message that already has a customer exactly as it is. */
+  onlyIfUnlinked?: boolean;
+}): Promise<boolean> {
   const now = new Date();
 
-  await run(
+  const result = await run(
     `UPDATE mail_messages
         SET customer_id = ?, contact_id = ?, linked_by = ?, linked_at = ?, updated_at = ?
-      WHERE id = ?`,
+      WHERE id = ?${input.onlyIfUnlinked ? '\n        AND customer_id IS NULL' : ''}`,
     [input.customerId, input.contactId, input.linkedBy, now, now, input.id]
   );
+
+  return result.affectedRows > 0;
 }
 
 /* ------------------------------------------------------------------------------------------

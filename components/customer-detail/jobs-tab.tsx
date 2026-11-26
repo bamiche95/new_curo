@@ -118,7 +118,7 @@ export function JobsTab({
   };
 
   const inputClass =
-    'mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100';
+    'mt-1 w-full rounded-xl border border-[#e2d3bd] bg-white px-3 py-2 text-sm text-[#2f2822] outline-none transition focus:border-[#c67f3e] focus:ring-2 focus:ring-[#f0d9bd]';
 
   return (
     <div className="space-y-4">
@@ -127,23 +127,23 @@ export function JobsTab({
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <SyncPill status={transport.syncStatus} />
             {linked ? (
-              <span className="text-zinc-700 dark:text-zinc-300">
+              <span className="text-[#3d342c]">
                 Transport customer <strong>#{transport.transportCustomerId}</strong>
               </span>
             ) : (
-              <span className="text-zinc-600 dark:text-zinc-400">
+              <span className="text-[#6b5f54]">
                 This account is not paired with a RECMAN transport customer yet.
               </span>
             )}
             {transport.syncedAt ? (
-              <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="text-xs text-[#7d6c58]">
                 Synced {formatDate(new Date(transport.syncedAt))}
               </span>
             ) : null}
           </div>
 
           {transport.syncError ? (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
+            <p className="rounded-xl border border-[#f0d9b5] bg-[#fdf6e7] px-3 py-2 text-xs text-[#7a4b12]">
               {transport.syncError}
             </p>
           ) : null}
@@ -154,11 +154,11 @@ export function JobsTab({
                 type="button"
                 onClick={() => run(() => retryCustomerTransportSyncAction(customerId))}
                 disabled={pending}
-                className="crm-primary-button rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50"
+                className="crm-record-primary rounded-full px-3.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {pending ? 'Trying…' : 'Retry pairing'}
               </button>
-              <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="text-xs text-[#7d6c58]">
                 Pairing runs automatically when the status is marked to sync (Customer). A name-only match
                 needs a decision below.
               </span>
@@ -168,7 +168,7 @@ export function JobsTab({
               type="button"
               onClick={() => run(() => retryCustomerTransportSyncAction(customerId))}
               disabled={pending}
-              className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+              className="crm-record-secondary rounded-full border px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
             >
               {pending ? 'Checking…' : 'Re-check pairing'}
             </button>
@@ -176,25 +176,25 @@ export function JobsTab({
 
           {!linked && candidates.length > 0 ? (
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              <h3 className="text-[11px] font-semibold tracking-[0.12em] text-[#7d6c58] uppercase">
                 Candidate transport customers
               </h3>
-              <ul className="mt-2 divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+              <ul className="mt-2 divide-y divide-[#f2e8db] overflow-hidden rounded-xl border border-[#efe4d6]">
                 {candidates.map((candidate) => (
                   <li
                     key={candidate.customerId}
                     className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
                   >
                     <div>
-                      <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                      <p className="font-medium text-[#2f2822]">
                         #{candidate.customerId} · {candidate.customerName}
                       </p>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      <p className="text-xs text-[#7d6c58]">
                         {[candidate.postcode, candidate.town ?? candidate.city, candidate.companyName]
                           .filter(Boolean)
                           .join(' · ')}
                       </p>
-                      <p className="text-xs text-zinc-400 dark:text-zinc-500">
+                      <p className="text-xs text-[#7d6c58]">
                         {MATCH_LABELS[candidate.matchKind]} · score {candidate.score}
                       </p>
                     </div>
@@ -209,7 +209,7 @@ export function JobsTab({
                           })
                         )
                       }
-                      className="rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+                      className="crm-record-secondary rounded-full border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50"
                     >
                       Link this one
                     </button>
@@ -220,7 +220,7 @@ export function JobsTab({
           ) : null}
 
           {candidatesError ? (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">Candidates unavailable: {candidatesError}</p>
+            <p className="text-xs text-[#7d6c58]">Candidates unavailable: {candidatesError}</p>
           ) : null}
 
           {message ? (
@@ -228,8 +228,8 @@ export function JobsTab({
               role="status"
               className={
                 message.tone === 'ok'
-                  ? 'rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/50 dark:text-green-300'
-                  : 'rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300'
+                  ? 'rounded-xl border border-[#cfe3d3] bg-[#eef6ef] px-3 py-2 text-sm text-[#2f5c37]'
+                  : 'rounded-xl border border-[#eed5d0] bg-[#fdf1ef] px-3 py-2 text-sm text-[#8c3a30]'
               }
             >
               {message.text}
@@ -246,7 +246,7 @@ export function JobsTab({
         ) : (
           <form onSubmit={submitRequest} className="space-y-4 px-5 py-4">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Job date
                 <input
                   type="date"
@@ -257,7 +257,7 @@ export function JobsTab({
                 />
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Job type
                 <select name="jobTypeId" required defaultValue="" className={inputClass}>
                   <option value="">Choose…</option>
@@ -269,7 +269,7 @@ export function JobsTab({
                 </select>
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Bin type
                 <select name="binTypeId" required defaultValue="" className={inputClass}>
                   <option value="">Choose…</option>
@@ -281,12 +281,12 @@ export function JobsTab({
                 </select>
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Quantity
                 <input type="number" name="qty" min={1} max={100} defaultValue={1} className={inputClass} />
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Priority
                 <select name="priority" defaultValue="5" className={inputClass}>
                   {options.priorities.map((priority) => (
@@ -297,7 +297,7 @@ export function JobsTab({
                 </select>
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Site postcode
                 <input
                   type="text"
@@ -308,7 +308,7 @@ export function JobsTab({
                 />
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300 sm:col-span-2">
+              <label className="text-sm text-[#3d342c] sm:col-span-2">
                 Site address
                 <input
                   type="text"
@@ -319,18 +319,18 @@ export function JobsTab({
                 />
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Contact name
                 <input type="text" name="contactName" maxLength={255} className={inputClass} />
               </label>
 
-              <label className="text-sm text-zinc-700 dark:text-zinc-300">
+              <label className="text-sm text-[#3d342c]">
                 Contact phone
                 <input type="text" name="contactPhone" maxLength={50} className={inputClass} />
               </label>
             </div>
 
-            <label className="block text-sm text-zinc-700 dark:text-zinc-300">
+            <label className="block text-sm text-[#3d342c]">
               Notes for transport
               <textarea name="notes" rows={3} maxLength={4000} className={inputClass} />
             </label>
@@ -344,7 +344,7 @@ export function JobsTab({
             <button
               type="submit"
               disabled={pending}
-              className="crm-primary-button rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
+              className="crm-record-primary rounded-full px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
             >
               {pending ? 'Sending…' : 'Send request to transport'}
             </button>
@@ -357,30 +357,30 @@ export function JobsTab({
         ) : null}
 
         {requests.length > 0 ? (
-          <ul className="divide-y divide-zinc-200 border-t border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+          <ul className="divide-y divide-[#f2e8db] border-t border-[#efe4d6]">
             {requests.map((request) => (
               <li key={request.request_id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 text-sm">
                 <div>
-                  <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                  <p className="font-medium text-[#2f2822]">
                     {request.job_type_name ?? `Job type #${request.job_type_id}`} ·{' '}
                     {request.bin_name ?? `Bin #${request.bin_type_id}`} × {request.qty}
                   </p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  <p className="text-xs text-[#7d6c58]">
                     {formatDate(new Date(`${request.job_date}T00:00:00`))} · priority {request.priority}
                     {request.requested_by_name ? ` · requested by ${request.requested_by_name}` : ''}
                   </p>
                   {request.notes ? (
-                    <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{request.notes}</p>
+                    <p className="mt-1 text-xs text-[#6b5f54]">{request.notes}</p>
                   ) : null}
                   {request.decision_note ? (
-                    <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                    <p className="mt-1 text-xs text-[#7d6c58]">
                       Decision: {request.decision_note}
                     </p>
                   ) : null}
                 </div>
                 <div className="flex items-center gap-3">
                   {request.transport_job_id ? (
-                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                    <span className="text-xs text-[#7d6c58]">
                       Transport job #{request.transport_job_id}
                     </span>
                   ) : null}

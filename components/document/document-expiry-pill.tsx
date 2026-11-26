@@ -24,14 +24,14 @@ export function DocumentExpiryPill({
   const state = expiryState(date);
 
   if (state.tone === 'none') {
-    return <span className="text-xs text-zinc-500 dark:text-zinc-400">Never expires</span>;
+    return <span className="text-xs text-[#7d6c58]">Never expires</span>;
   }
 
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <Pill tone={state.tone}>{state.remaining}</Pill>
       {detailed ? (
-        <span className="text-xs text-zinc-500 dark:text-zinc-400">{formatDateTime(date)}</span>
+        <span className="text-xs text-[#7d6c58]">{formatDateTime(date)}</span>
       ) : null}
     </span>
   );

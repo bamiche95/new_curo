@@ -32,7 +32,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { verifySession } from '@/lib/auth/dal';
-import { linkMailMessage, listMirrorMailboxes } from '@/lib/data/mail-mirror';
+import { listMirrorMailboxes } from '@/lib/data/mail-mirror';
 import { getQuoteDocument } from '@/lib/data/quotes';
 import { queryOne } from '@/lib/db';
 import { appInternalOrigin } from '@/lib/env';
@@ -170,24 +170,17 @@ export async function sendQuoteMailAction(
         content: pdf.pdf,
       },
     ],
+    // The quote knows exactly who it is for, so the copy is filed under that customer and contact
+    // rather than guessed from the recipients (`linkSentMessage` in `lib/data/mail-linking`).
+    linkedBy: user.id,
+    customerId: quote.customer.id,
+    contactId: await contactFor(quote, [...to, ...cc]),
   });
   if (!result.ok) return refuse(result.error);
 
-  // The message is out; what is left is bookkeeping, and none of it is worth telling the sender
-  // that the send failed. A link that did not stick is repaired by the next sync's address rule.
-  if (result.messageId) {
-    try {
-      await linkMailMessage({
-        id: result.messageId,
-        customerId: quote.customer.id,
-        contactId: await contactFor(quote, [...to, ...cc]),
-        linkedBy: user.id,
-      });
-    } catch {
-      // Nothing to do: the customer still has the email, and the mail screen still has the copy.
-    }
-  }
-
+  // Nothing left to file: the send path linked the copy, and a link that did not stick is
+  // repaired by the next sync's address rule. None of which is worth telling the sender that the
+  // send failed.
   revalidatePath('/quotes');
   revalidatePath(`/quotes/${quote.id}`);
   revalidatePath('/customers');

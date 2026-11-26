@@ -1,6 +1,15 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+/*
+ * Chips wear the shell's warm palette rather than the page green, so a quote's status
+ * reads the same in the quotes table, on the dashboard and on its record. Each pair of
+ * text on background below clears 5:1, which the 11–12px labels need.
+ */
+
+const STATUS_CHIP =
+  'inline-flex items-center gap-1.5 rounded-full bg-[#f3ece2] px-2 py-0.5 text-xs font-medium text-[#765531] ring-1 ring-inset ring-[#e9dbc7]';
+
 /** Status dot + label, using the colour stored on the status lookup. */
 export function StatusBadge({
   name,
@@ -13,25 +22,23 @@ export function StatusBadge({
 }) {
   if (!name) {
     return (
-      <span className="inline-flex items-center rounded-full border border-dashed border-zinc-300 px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+      <span className="inline-flex items-center rounded-full border border-dashed border-[#d8c6ac] px-2 py-0.5 text-xs text-[#7d6c58]">
         No status
       </span>
     );
   }
 
-  const base =
-    'inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300';
   const dot = (
     <span
       aria-hidden
-      className="h-2 w-2 shrink-0 rounded-full border border-black/10 dark:border-white/20"
+      className="h-2 w-2 shrink-0 rounded-full border border-black/10 ring-1 ring-white/70"
       style={{ backgroundColor: colour || '#a1a1aa' }}
     />
   );
 
   if (href) {
     return (
-      <Link href={href} className={`${base} hover:bg-zinc-200 dark:hover:bg-zinc-800`}>
+      <Link href={href} className={`${STATUS_CHIP} transition hover:bg-[#ece0d0] hover:text-[#5b4023]`}>
         {dot}
         {name}
       </Link>
@@ -39,7 +46,7 @@ export function StatusBadge({
   }
 
   return (
-    <span className={base}>
+    <span className={STATUS_CHIP}>
       {dot}
       {name}
     </span>
@@ -48,10 +55,10 @@ export function StatusBadge({
 
 /** Neutral pill for an industry. */
 export function IndustryBadge({ name }: { name: string | null }) {
-  if (!name) return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
+  if (!name) return <span className="text-xs text-[#7d6c58]">—</span>;
 
   return (
-    <span className="inline-flex items-center rounded-full border border-zinc-200 px-2 py-0.5 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">
+    <span className="inline-flex items-center rounded-full border border-[#e5d7c5] bg-[#fffdf9] px-2 py-0.5 text-xs text-[#6b5f54]">
       {name}
     </span>
   );
@@ -63,20 +70,20 @@ export function IndustryBadge({ name }: { name: string | null }) {
  * A row without one — a legacy quote, a draft — shows a dash instead.
  */
 export function QuoteNoBadge({ value }: { value: string | null }) {
-  if (!value) return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
+  if (!value) return <span className="text-xs text-[#7d6c58]">—</span>;
 
   return (
-    <span className="inline-flex items-center rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-xs font-medium tracking-tight text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+    <span className="inline-flex items-center rounded-md border border-[#e6d8c6] bg-[#fdf8f1] px-1.5 py-0.5 font-mono text-xs font-medium tracking-tight text-[#5b4023]">
       {value}
     </span>
   );
 }
 
 const TONES = {
-  neutral: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300',
-  positive: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',
-  warning: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
-  danger: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
+  neutral: 'bg-[#f3ece2] text-[#765531]',
+  positive: 'bg-[#e8f1e3] text-[#3c6b3f]',
+  warning: 'bg-[#fbeed2] text-[#8a5a1f]',
+  danger: 'bg-[#fae0dd] text-[#9c3d32]',
 };
 
 /** Small label for quote statuses, document types, activity actions, etc. */
@@ -93,3 +100,4 @@ export function Pill({
     </span>
   );
 }
+

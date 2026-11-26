@@ -34,7 +34,7 @@ export function EmailQuoteButton({ context }: { context: QuoteMailContext }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="crm-secondary-button inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition"
+        className="crm-record-secondary inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition"
       >
         <Mail aria-hidden="true" size={14} />
         Email quote

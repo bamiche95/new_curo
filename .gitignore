@@ -53,3 +53,7 @@ next-env.d.ts
 # the copy scripts/tokenize-signature.mjs saves before it rewrites a stored signature: one
 # 120 KB base64 block per mailbox, kept on the server that was rewritten, never in the repo
 /scripts/.signature-backup-*.html
+
+# what scripts/repoint-mislinked-mail.mjs writes before it changes a link, so an --apply can be
+# undone: every message it touched and who it was filed against. Held on the server that ran it.
+/repoint-undo-*.json

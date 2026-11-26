@@ -680,11 +680,11 @@ export function MailAlerts() {
           aria-haspopup="dialog"
           aria-label={unreadTotal > 0 ? `Mail alerts, ${unreadTotal} unread` : 'Mail alerts'}
           title="Mail alerts"
-          className="crm-nav-link relative rounded-lg p-2 transition"
+          className="crm-icon-button relative grid size-10 place-items-center rounded-full transition"
         >
-          <Bell aria-hidden="true" size={18} />
+          <Bell aria-hidden="true" size={18} strokeWidth={1.75} />
           {unreadTotal > 0 ? (
-            <span className="absolute -right-0.5 -top-0.5 grid min-w-[1.1rem] place-items-center rounded-full bg-emerald-700 px-1 text-[10px] font-semibold leading-[1.1rem] text-white">
+            <span className="absolute -right-0.5 -top-0.5 grid min-w-[1.1rem] place-items-center rounded-full bg-[#a5652c] px-1 text-[10px] font-semibold leading-[1.1rem] text-white">
               {unreadTotal > 99 ? '99+' : unreadTotal}
             </span>
           ) : null}
@@ -785,7 +785,7 @@ export function MailAlerts() {
                       <Link
                         href={alert.href}
                         onClick={() => setOpen(false)}
-                        className="block rounded-lg px-2 py-1.5 transition hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                        className="block rounded-lg px-2 py-1.5 transition hover:bg-[#f6e7d5] dark:hover:bg-zinc-800"
                       >
                         <span className="block truncate text-xs font-medium text-zinc-900 dark:text-zinc-50">
                           {senderLabel(alert)}

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
 import { CustomerScopeNotice } from '@/components/customer-scope-notice';
@@ -69,11 +70,19 @@ export default async function CustomersPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <div className="shrink-0">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Customers</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Filter on any column, choose the columns you want, and save the result as your own view.
-        </p>
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Customers</h1>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Filter on any column, choose the columns you want, and save the result as your own view.
+          </p>
+        </div>
+        <Link
+          href="/customers/duplicates"
+          className="crm-secondary-button rounded-lg px-3 py-2 text-sm font-medium"
+        >
+          Find duplicates
+        </Link>
       </div>
 
       <CustomerScopeNotice summary={scopeSummary} />

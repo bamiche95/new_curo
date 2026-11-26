@@ -10,12 +10,20 @@
  * `mail_messages.customer_id` is what the customer's Emails tab and a contact's card read. The
  * sync writes it as it mirrors each envelope, but the messages copied before that rule existed —
  * and any message whose contact was added afterwards — carry nothing. Re-reading them from IMAP to
- * find out would be absurd: the addresses are already in the table, so one statement answers for
- * all of them (`linkPendingSql` in `lib/exchange/mail-mirror-sql.ts`, which is the same rule the
- * sync applies per batch).
+ * find out would be absurd: the addresses are already in the table, so three statements answer
+ * for all of them (`linkPendingSql`, `linkPendingAccountSql`, `linkPendingHistorySql` in
+ * `lib/exchange/mail-mirror-sql.ts`, the same three steps the sync applies per batch).
+ *
+ * The order of the three is the rule's precedence and it is what makes them one rule: a live
+ * contact's address wins, then the account's own address, then an address the record has since
+ * replaced (`customer_email_addresses`, filled by `npm run db:migrate-mail-addresses` and kept by
+ * every address edit). Each step skips rows an earlier one linked.
  *
  * Only rows with no customer are touched, so this is safe to run again at any time: a message a
  * person linked by hand, or one sent from a quote, keeps the link it has.
+ *
+ * Run it after `npm run db:migrate-mail-addresses`: the third step reads the history table, and
+ * without it there is nothing to read.
  *
  * The `.ts` import works because Node strips the types as it loads; that module is deliberately
  * free of `server-only` and of `@/` aliases so a plain Node process can run it.
@@ -74,36 +82,70 @@ try {
 
   if (process.exitCode !== 1) {
     const now = new Date();
-    const sql = mirror.linkPendingSql(mailboxId !== null);
-    const binds = mailboxId !== null ? [now, now, mailboxId] : [now, now];
+    const scoped = mailboxId !== null;
 
-    // A dry run is the real statement inside a transaction that is rolled back: it counts exactly
+    // The three steps of one rule, in order. The mailbox narrowing is inside each statement's
+    // derived table, so it comes before the timestamps in the binds either way.
+    const steps = [
+      mirror.linkPendingSql(scoped),
+      mirror.linkPendingAccountSql(scoped),
+      mirror.linkPendingHistorySql(scoped),
+    ];
+    const binds = scoped ? [mailboxId, now, now] : [now, now];
+
+    // A dry run is the real statements inside a transaction that is rolled back: it counts exactly
     // what the real run would change, rather than a JOIN written a second time that could disagree.
+    // All three share the transaction, so a dry run proves the precedence too — the second and
+    // third only see what the first left behind.
+    const linked = [0, 0, 0];
+    let failure = null;
+
     await connection.beginTransaction();
-    let linked = 0;
     try {
-      const [result] = await connection.query(sql, binds);
-      linked = Number(result.affectedRows ?? 0);
+      for (const [index, sql] of steps.entries()) {
+        const [result] = await connection.query(sql, binds);
+        linked[index] = Number(result.affectedRows ?? 0);
+      }
+    } catch (error) {
+      failure = error;
     } finally {
-      await (dryRun ? connection.rollback() : connection.commit());
+      await (dryRun || failure ? connection.rollback() : connection.commit());
     }
 
-    const [left] = await connection.query(
-      `SELECT COUNT(*) AS total FROM mail_messages WHERE customer_id IS NULL${
-        mailboxId !== null ? ' AND mailbox_id = ?' : ''
-      }`,
-      mailboxId !== null ? [mailboxId] : []
-    );
-    const unlinked = Number(left[0]?.total ?? 0);
-
-    if (dryRun) {
-      console.log(`Would link ${linked} message(s); ${unlinked} still unlinked. Rolled back.`);
+    if (failure) {
+      console.error(
+        failure.code === 'ER_NO_SUCH_TABLE'
+          ? '`customer_email_addresses` is missing — run `npm run db:migrate-mail-addresses` first.'
+          : (failure.message ?? String(failure))
+      );
+      process.exitCode = 1;
     } else {
-      console.log(`Linked ${linked} message(s); ${unlinked} still unlinked.`);
-      if (unlinked > 0) {
-        console.log(
-          'A message stays unlinked while no contact of any customer uses one of its addresses.'
-        );
+      const total = linked[0] + linked[1] + linked[2];
+      const from = [
+        `${linked[0]} from a live contact`,
+        `${linked[1]} from an account address`,
+        `${linked[2]} from a replaced address`,
+      ].join(', ');
+
+      const [left] = await connection.query(
+        `SELECT COUNT(*) AS total FROM mail_messages WHERE customer_id IS NULL${
+          scoped ? ' AND mailbox_id = ?' : ''
+        }`,
+        scoped ? [mailboxId] : []
+      );
+      const unlinked = Number(left[0]?.total ?? 0);
+
+      if (dryRun) {
+        console.log(`Would link ${total} message(s): ${from}.`);
+        console.log(`${unlinked} are unlinked now. Rolled back.`);
+      } else {
+        console.log(`Linked ${total} message(s): ${from}.`);
+        console.log(`${unlinked} still unlinked.`);
+        if (unlinked > 0) {
+          console.log(
+            'A message stays unlinked while no contact address, account address or former address matches it.'
+          );
+        }
       }
     }
   }

@@ -1,11 +1,20 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Building2, ChevronRight, Mail, Pencil, Phone } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Pill } from '@/components/badges';
 import { CustomFieldValues } from '@/components/custom-fields/custom-field-values';
 import { MailExchangeList } from '@/components/mail/mail-exchange-list';
+import { RecordCard } from '@/components/record-page/record-card';
+import {
+  RecordAvatar,
+  RecordBackLink,
+  RecordHeader,
+  RecordMeta,
+  RecordMetaItem,
+} from '@/components/record-page/record-header';
 import { getContact } from '@/lib/data/contacts';
 import { getContactCampaigns } from '@/lib/data/campaigns';
 import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
@@ -18,6 +27,18 @@ export const metadata: Metadata = {
   title: 'Contact',
 };
 
+/** One row of the read-only details list. */
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 gap-1 py-3.5 sm:grid-cols-3 sm:gap-4">
+      <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#7d6c58] uppercase">
+        {label}
+      </dt>
+      <dd className="text-sm text-[#2f2822] sm:col-span-2">{children}</dd>
+    </div>
+  );
+}
+
 /** Up to two initials for the avatar (presentation only). */
 function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -27,68 +48,6 @@ function initialsOf(name: string): string {
   return (first + last).toUpperCase();
 }
 
-/** One row of the read-only details list. */
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-      <dt className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">{label}</dt>
-      <dd className="text-sm text-zinc-900 sm:col-span-2 dark:text-zinc-100">{children}</dd>
-    </div>
-  );
-}
-
-const iconClass = 'h-4 w-4 shrink-0';
-
-function MailIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className={iconClass} aria-hidden>
-      <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
-      <path d="m3 6 7 5 7-5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function PhoneIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className={iconClass} aria-hidden>
-      <path
-        d="M5 3h2.5l1.2 3.3-1.6 1.1a8.5 8.5 0 0 0 4.5 4.5l1.1-1.6L16 11.5V14a2 2 0 0 1-2 2A11 11 0 0 1 3 5a2 2 0 0 1 2-2Z"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function BuildingIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className={iconClass} aria-hidden>
-      <path d="M4 17V4.5A1.5 1.5 0 0 1 5.5 3h5A1.5 1.5 0 0 1 12 4.5V17M12 8h2.5A1.5 1.5 0 0 1 16 9.5V17M2.5 17h15" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M7 6.5h2M7 9.5h2M7 12.5h2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function PencilIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className={iconClass} aria-hidden>
-      <path d="m12.5 4.5 3 3L7 16H4v-3l8.5-8.5Z" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function ChevronRight() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className={iconClass} aria-hidden>
-      <path d="m8 5 5 5-5 5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-const cardClass =
-  'rounded-2xl border border-zinc-200/80 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-950';
-
-const secondaryBtn =
-  'inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm font-medium text-zinc-700 shadow-sm transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800';
 
 /**
  * A contact record.
@@ -123,64 +82,66 @@ export default async function ContactDetailPage({
   const customValues = await readCustomFieldValues('contact', contact.id);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <Link
-        href={from || '/contacts'}
-        className="inline-flex items-center gap-1 text-sm text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-50"
-      >
-        <span aria-hidden>←</span> {returnLabel(from) ?? 'Back to contacts'}
-      </Link>
+    <div className="crm-record mx-auto max-w-4xl space-y-5">
+      <RecordBackLink href={from || '/contacts'} label={returnLabel(from) ?? 'Back to contacts'} />
 
-      {/* Profile header */}
-      <div className={`${cardClass} overflow-hidden`}>
-        <div className="h-24 bg-gradient-to-r from-zinc-900 via-zinc-700 to-zinc-500 dark:from-zinc-800 dark:via-zinc-700 dark:to-zinc-600" />
-        <div className="px-6 pb-6">
-          <div className="-mt-10 flex flex-wrap items-end justify-between gap-4">
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl border-4 border-white bg-zinc-900 text-2xl font-semibold tracking-tight text-white shadow-md dark:border-zinc-950 dark:bg-zinc-100 dark:text-zinc-900">
-              {initialsOf(name)}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {contact.email ? (
-                <a href={`mailto:${contact.email}`} className={secondaryBtn}>
-                  <MailIcon /> Email
-                </a>
-              ) : null}
-              {contact.phone ? (
-                <a href={`tel:${contact.phone}`} className={secondaryBtn}>
-                  <PhoneIcon /> Call
-                </a>
-              ) : null}
-              <Link
-                href={withFrom(`/contacts/${contact.id}/edit`, from)}
-                className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+      <RecordHeader
+        eyebrow="Contact"
+        title={name}
+        avatar={<RecordAvatar initials={initialsOf(name)} />}
+        actions={
+          <>
+            {contact.email ? (
+              <a
+                href={`mailto:${contact.email}`}
+                className="crm-record-secondary inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition"
               >
-                <PencilIcon /> Edit contact
+                <Mail aria-hidden="true" size={15} strokeWidth={1.9} />
+                Email
+              </a>
+            ) : null}
+            {contact.phone ? (
+              <a
+                href={`tel:${contact.phone}`}
+                className="crm-record-secondary inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition"
+              >
+                <Phone aria-hidden="true" size={15} strokeWidth={1.9} />
+                Call
+              </a>
+            ) : null}
+            <Link
+              href={withFrom(`/contacts/${contact.id}/edit`, from)}
+              className="crm-record-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition"
+            >
+              <Pencil aria-hidden="true" size={15} strokeWidth={2} />
+              Edit contact
+            </Link>
+          </>
+        }
+        meta={
+          <RecordMeta>
+            <RecordMetaItem icon={<Mail size={15} strokeWidth={1.8} />} label="Email">
+              {contact.email ?? 'No email'}
+            </RecordMetaItem>
+            <RecordMetaItem icon={<Phone size={15} strokeWidth={1.8} />} label="Phone">
+              {contact.phone ?? 'No phone'}
+            </RecordMetaItem>
+            <RecordMetaItem icon={<Building2 size={15} strokeWidth={1.8} />} label="Account">
+              <Link
+                href={withFrom(`/customers/${contact.customer_id}`, from)}
+                className="crm-record-link"
+              >
+                {contact.customer_name}
               </Link>
-            </div>
-          </div>
+            </RecordMetaItem>
+          </RecordMeta>
+        }
+      />
 
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">{name}</h1>
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600 dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1.5">
-              <MailIcon /> {contact.email ?? 'No email'}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <PhoneIcon /> {contact.phone ?? 'No phone'}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <BuildingIcon /> {contact.customer_name}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className="grid gap-5 md:grid-cols-3">
         {/* Contact details */}
-        <section className={`${cardClass} p-6 md:col-span-2`}>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Contact details</h2>
-          <dl className="mt-2 divide-y divide-zinc-100 dark:divide-zinc-900">
+        <RecordCard title="Contact details" className="md:col-span-2">
+          <dl className="divide-y divide-[#f2e8db] px-5">
             <Field label="First name">{contact.first_name ?? '—'}</Field>
             <Field label="Last name">{contact.last_name}</Field>
             <Field label="Email">{contact.email ?? '—'}</Field>
@@ -189,99 +150,96 @@ export default async function ContactDetailPage({
           </dl>
 
           {customFields.length > 0 ? (
-            <div className="mt-5 border-t border-zinc-100 pt-4 dark:border-zinc-900">
-              <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Additional details</h3>
+            <div className="border-t border-[#efe4d6] px-5 py-4">
+              <h3 className="text-[11px] font-semibold tracking-[0.12em] text-[#7d6c58] uppercase">
+                Additional details
+              </h3>
               <div className="mt-3">
                 <CustomFieldValues fields={customFields} values={customValues} />
               </div>
             </div>
           ) : null}
-        </section>
+        </RecordCard>
 
         {/* Attached customer */}
-        <section className={`${cardClass} h-fit p-6`}>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Attached to</h2>
-
-          <Link
-            href={withFrom(`/customers/${contact.customer_id}`, from)}
-            className="group mt-4 flex items-center gap-3 rounded-xl border border-zinc-200 p-3 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-              <BuildingIcon />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">
-                {contact.customer_name}
+        <RecordCard title="Attached to" className="h-fit">
+          <div className="p-5">
+            <Link
+              href={withFrom(`/customers/${contact.customer_id}`, from)}
+              className="group flex items-center gap-3 rounded-xl border border-[#ece0d1] bg-[#faf5ee] p-3 transition hover:border-[#d9c3a6] hover:bg-[#f6eee3]"
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f3ece2] text-[#8d622c]">
+                <Building2 aria-hidden="true" size={18} strokeWidth={1.8} />
               </span>
-              <span className="block text-xs text-zinc-500 dark:text-zinc-400">
-                Account #{contact.customer_account_no}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-[#2f2822]">
+                  {contact.customer_name}
+                </span>
+                <span className="mt-0.5 block text-xs text-[#7d6c58]">
+                  Account #{contact.customer_account_no}
+                </span>
               </span>
-            </span>
-            <span className="text-zinc-400 transition group-hover:translate-x-0.5 group-hover:text-zinc-700 dark:group-hover:text-zinc-200">
-              <ChevronRight />
-            </span>
-          </Link>
+              <ChevronRight
+                aria-hidden="true"
+                size={16}
+                strokeWidth={1.9}
+                className="shrink-0 text-[#9a8974] transition group-hover:translate-x-0.5 group-hover:text-[#8d622c]"
+              />
+            </Link>
 
-          <Link
-            href={withFrom(`/customers/${contact.customer_id}?tab=contacts`, from)}
-            className="mt-4 inline-block text-xs font-medium text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-50"
-          >
-            See every contact at {contact.customer_name}
-          </Link>
-        </section>
+            <Link
+              href={withFrom(`/customers/${contact.customer_id}?tab=contacts`, from)}
+              className="crm-record-link mt-4 inline-block text-xs font-medium"
+            >
+              See every contact at {contact.customer_name}
+            </Link>
+          </div>
+        </RecordCard>
       </div>
 
       {/* Mail exchanged with this contact */}
-      <section className={`${cardClass} overflow-hidden`}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-6 py-4 dark:border-zinc-900">
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-            Emails{' '}
-            {emails.length > 0 ? (
-              <span className="font-normal text-zinc-500 dark:text-zinc-400">({emails.length})</span>
-            ) : null}
-          </h2>
+      <RecordCard
+        title="Emails"
+        count={emails.length > 0 ? emails.length : undefined}
+        action={
           <Link
             href={withFrom(`/customers/${contact.customer_id}?tab=emails`, from)}
-            className="text-xs font-medium text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-50"
+            className="crm-record-link text-xs font-medium"
           >
             All mail with {contact.customer_name}
           </Link>
-        </div>
-
+        }
+      >
         {emails.length === 0 ? (
-          <p className="px-6 py-4 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="px-5 py-8 text-sm text-[#6b5f54]">
             Nothing has been mirrored with this contact yet, and nothing has been emailed to them
             from here.
           </p>
         ) : (
           <MailExchangeList rows={emails} />
         )}
-      </section>
+      </RecordCard>
 
       {/* Marketing email this contact has received */}
-      <section className={`${cardClass} p-6`}>
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          Campaigns{' '}
-          {campaigns.length > 0 ? (
-            <span className="font-normal text-zinc-500 dark:text-zinc-400">({campaigns.length})</span>
-          ) : null}
-        </h2>
-
+      <RecordCard title="Campaigns" count={campaigns.length > 0 ? campaigns.length : undefined}>
         {campaigns.length === 0 ? (
-          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="px-5 py-8 text-sm text-[#6b5f54]">
             This contact has not been emailed by a marketing campaign yet.
           </p>
         ) : (
-          <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-900">
+          <ul className="divide-y divide-[#f2e8db]">
             {campaigns.map((campaign) => (
-              <li key={campaign.campaignId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
+              <li
+                key={campaign.campaignId}
+                className="crm-record-row flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-3"
+              >
                 <Link
                   href={`/campaigns/${campaign.campaignId}`}
-                  className="text-sm font-medium text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-50"
+                  className="text-sm font-medium text-[#2f2822] underline-offset-2 hover:text-[#5b4023] hover:underline"
                 >
                   {campaign.campaignName}
                 </Link>
-                <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                <span className="text-xs text-[#7d6c58]">
                   {campaign.sentAt ? formatDate(campaign.sentAt) : 'Not sent yet'}
                 </span>
                 <span className="ml-auto">
@@ -301,7 +259,8 @@ export default async function ContactDetailPage({
             ))}
           </ul>
         )}
-      </section>
+      </RecordCard>
     </div>
   );
 }
+

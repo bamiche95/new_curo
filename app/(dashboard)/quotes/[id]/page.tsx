@@ -1,13 +1,31 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import type { ReactNode } from 'react';
+import {
+  Building2,
+  CalendarClock,
+  CalendarDays,
+  CircleCheck,
+  Clock3,
+  FileText,
+  Pencil,
+  Printer,
+  TriangleAlert,
+  UserRound,
+} from 'lucide-react';
 
 import { Pill, QuoteNoBadge } from '@/components/badges';
 import { EmailQuoteButton } from '@/components/quote-detail/email-quote-dialog';
 import { QuoteOverviewTab } from '@/components/quote-detail/overview-tab';
 import { QuoteTabs, quoteTabKey } from '@/components/quote-detail/tabs';
 import { QuoteUpdatesTab } from '@/components/quote-detail/updates-tab';
+import {
+  RecordAvatar,
+  RecordBackLink,
+  RecordHeader,
+  RecordMeta,
+  RecordMetaItem,
+} from '@/components/record-page/record-header';
 import { verifySession } from '@/lib/auth/dal';
 import type { CustomFieldDefinition, CustomFieldValues } from '@/lib/custom-fields';
 import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
@@ -52,16 +70,6 @@ function isFlag(value: string | string[] | undefined): boolean {
 function pageNumber(value: string | string[] | undefined): number {
   const parsed = Number.parseInt(firstValue(value), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
-}
-
-/** One labelled entry of the header's summary line. */
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-2">
-      <dt className="text-zinc-500 dark:text-zinc-400">{label}</dt>
-      <dd className="text-zinc-900 dark:text-zinc-100">{children}</dd>
-    </div>
-  );
 }
 
 /**
@@ -127,118 +135,164 @@ export default async function QuoteRecordPage({
     );
 
   return (
-    <div className="space-y-6">
+    <div className="crm-record mx-auto w-full max-w-[1440px] space-y-5">
       {isFlag(query.updated) ? (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
-          <strong className="font-medium">Saved.</strong> The quote and its lines are stored, and
-          every change is recorded on the{' '}
-          <Link
-            href={withFrom(`/quotes/${quote.id}?tab=updates`, from)}
-            className="font-medium underline"
-          >
-            Updates tab
-          </Link>
-          .
-        </p>
+        <div className="flex items-start gap-3 rounded-2xl border border-[#cfe3d3] bg-[#eef6ef] px-4 py-3 text-sm text-[#2f5c37]">
+          <CircleCheck
+            aria-hidden="true"
+            className="mt-0.5 shrink-0 text-[#4d8a5a]"
+            size={17}
+            strokeWidth={2}
+          />
+          <p>
+            <strong className="font-semibold">Saved.</strong> The quote and its lines are stored,
+            and every change is recorded on the{' '}
+            <Link
+              href={withFrom(`/quotes/${quote.id}?tab=updates`, from)}
+              className="crm-record-link font-medium"
+            >
+              Updates tab
+            </Link>
+            .
+          </p>
+        </div>
       ) : null}
 
       {isFlag(query.emailed) ? (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
-          <strong className="font-medium">Sent.</strong> The quote went to the customer with its PDF
-          attached, and a copy is filed with their{' '}
-          <Link
-            href={`/customers/${quote.customer.id}?tab=emails`}
-            className="font-medium underline"
-          >
-            emails
-          </Link>
-          .
-        </p>
+        <div className="flex items-start gap-3 rounded-2xl border border-[#cfe3d3] bg-[#eef6ef] px-4 py-3 text-sm text-[#2f5c37]">
+          <CircleCheck
+            aria-hidden="true"
+            className="mt-0.5 shrink-0 text-[#4d8a5a]"
+            size={17}
+            strokeWidth={2}
+          />
+          <p>
+            <strong className="font-semibold">Sent.</strong> The quote went to the customer with
+            its PDF attached, and a copy is filed with their{' '}
+            <Link
+              href={`/customers/${quote.customer.id}?tab=emails`}
+              className="crm-record-link font-medium"
+            >
+              emails
+            </Link>
+            .
+          </p>
+        </div>
       ) : null}
 
       {marked ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          <strong className="font-medium">Marked for deletion.</strong>{' '}
-          {quote.delete_requested_by_name ?? 'Someone'} asked for this quote to be deleted. While the
-          request waits it is hidden from the quotes table, its customer&apos;s Quotes tab and its own
-          printable document, and it cannot be edited.{' '}
-          <Link href="/quotes/to-be-deleted" className="font-medium underline">
-            Review the request
-          </Link>
-          .
+        <div className="flex items-start gap-3 rounded-2xl border border-[#f0d9b5] bg-[#fdf6e7] px-4 py-3 text-sm text-[#7a4b12]">
+          <TriangleAlert
+            aria-hidden="true"
+            className="mt-0.5 shrink-0 text-[#b57a2a]"
+            size={17}
+            strokeWidth={2}
+          />
+          <p>
+            <strong className="font-semibold">Marked for deletion.</strong>{' '}
+            {quote.delete_requested_by_name ?? 'Someone'} asked for this quote to be deleted. While
+            the request waits it is hidden from the quotes table, its customer&apos;s Quotes tab and
+            its own printable document, and it cannot be edited.{' '}
+            <Link
+              href="/quotes/to-be-deleted"
+              className="crm-record-link font-medium"
+            >
+              Review the request
+            </Link>
+            .
+          </p>
         </div>
       ) : null}
 
-      <div className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4">
-          <div>
-            <Link
-              href={from || '/quotes'}
-              className="text-sm text-zinc-600 underline dark:text-zinc-400"
-            >
-              ← {returnLabel(from) ?? 'Back to quotes'}
-            </Link>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-                {quote.quote_name}
-              </h1>
-              <QuoteNoBadge value={quote.quote_no} />
-              <Pill tone={QUOTE_TONES[quote.status] ?? 'neutral'}>
-                {STATUS_LABELS.get(quote.status) ?? quote.status}
-              </Pill>
+      <RecordBackLink href={from || '/quotes'} label={returnLabel(from) ?? 'Back to quotes'} />
+
+      <RecordHeader
+        eyebrow={
+          <>
+            Quote · <QuoteNoBadge value={quote.quote_no} />
+          </>
+        }
+        title={quote.quote_name}
+        avatar={<RecordAvatar icon={<FileText aria-hidden="true" size={26} strokeWidth={1.7} />} />}
+        actions={
+          <div className="flex flex-col gap-3">
+            <div className="text-left sm:text-right">
+              <p className="text-[10px] font-semibold tracking-[0.14em] text-[#7d6c58] uppercase">
+                Quote total
+              </p>
+              <p className="mt-1 text-[1.75rem] leading-none font-semibold tracking-tight text-[#2f2822] tabular-nums">
+                {formatMoney(quote.amount, quote.currency)}
+              </p>
             </div>
-
-            <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-sm">
-              <Field label="Customer">
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+              {marked ? null : (
                 <Link
-                  href={`/customers/${quote.customer.id}`}
-                  className="underline-offset-2 hover:underline"
+                  href={withFrom(`/quotes/${quote.id}/edit`, from)}
+                  className="crm-record-primary inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold transition"
                 >
-                  {quote.customer.name}
+                  <Pencil aria-hidden="true" size={15} strokeWidth={2} />
+                  Edit quote
                 </Link>
-              </Field>
-              <Field label="Quote date">{formatDate(quote.quote_date)}</Field>
-              <Field label="Valid until">
-                {quote.valid_until ? formatDate(quote.valid_until) : '—'}
-              </Field>
-              <Field label="Amount">{formatMoney(quote.amount, quote.currency)}</Field>
-              <Field label="Type">{quote.quote_type?.name ?? 'No type'}</Field>
-              <Field label="Raised by">{quote.owner?.name ?? '—'}</Field>
-              <Field label="Created">{formatDateTime(quote.created_at)}</Field>
-            </dl>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {marked ? null : (
+              )}
+              {mail ? <EmailQuoteButton context={mail} /> : null}
               <Link
-                href={withFrom(`/quotes/${quote.id}/edit`, from)}
-                className="crm-primary-button rounded-lg px-3 py-1.5 text-sm font-semibold transition"
+                href={`/quotes/${quote.id}/print${marked ? '?preview=1' : ''}`}
+                className="crm-record-secondary inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition"
               >
-                Edit quote
+                <Printer aria-hidden="true" size={15} strokeWidth={1.9} />
+                Print
               </Link>
-            )}
-            {mail ? <EmailQuoteButton context={mail} /> : null}
-            <Link
-              href={`/quotes/${quote.id}/print${marked ? '?preview=1' : ''}`}
-              className="crm-secondary-button rounded-lg border px-3 py-1.5 text-sm font-medium transition"
-            >
-              Print
-            </Link>
-            <Link
-              href={`/customers/${quote.customer.id}`}
-              className="crm-secondary-button rounded-lg border px-3 py-1.5 text-sm font-medium transition"
-            >
-              Customer
-            </Link>
+              <Link
+                href={`/customers/${quote.customer.id}`}
+                className="crm-record-secondary inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition"
+              >
+                <Building2 aria-hidden="true" size={15} strokeWidth={1.9} />
+                Customer
+              </Link>
+            </div>
           </div>
-        </div>
-
-        <div className="mt-4">
-          <QuoteTabs quoteId={quote.id} active={tab} counts={{ updates: updateCount }} from={from} />
-        </div>
-      </div>
+        }
+        badges={
+          <Pill tone={QUOTE_TONES[quote.status] ?? 'neutral'}>
+            {STATUS_LABELS.get(quote.status) ?? quote.status}
+          </Pill>
+        }
+        meta={
+          <RecordMeta>
+            <RecordMetaItem icon={<Building2 size={15} strokeWidth={1.8} />} label="Customer">
+              <Link
+                href={`/customers/${quote.customer.id}`}
+                className="crm-record-link"
+              >
+                {quote.customer.name}
+              </Link>
+            </RecordMetaItem>
+            <RecordMetaItem icon={<CalendarDays size={15} strokeWidth={1.8} />} label="Quote date">
+              {formatDate(quote.quote_date)}
+            </RecordMetaItem>
+            <RecordMetaItem icon={<CalendarClock size={15} strokeWidth={1.8} />} label="Valid until">
+              {quote.valid_until ? formatDate(quote.valid_until) : '—'}
+            </RecordMetaItem>
+            <RecordMetaItem icon={<FileText size={15} strokeWidth={1.8} />} label="Type">
+              {quote.quote_type?.name ?? 'No type'}
+            </RecordMetaItem>
+            <RecordMetaItem icon={<UserRound size={15} strokeWidth={1.8} />} label="Raised by">
+              {quote.owner?.name ?? '—'}
+            </RecordMetaItem>
+            <RecordMetaItem icon={<Clock3 size={15} strokeWidth={1.8} />} label="Created">
+              {formatDateTime(quote.created_at)}
+            </RecordMetaItem>
+          </RecordMeta>
+        }
+        footer={
+          <div className="border-t border-[#efe4d6] p-3 sm:px-4">
+            <QuoteTabs quoteId={quote.id} active={tab} counts={{ updates: updateCount }} from={from} />
+          </div>
+        }
+      />
 
       {content}
     </div>
   );
 }
+

@@ -11,15 +11,15 @@ import type { QuoteDocument } from '@/lib/data/types';
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap gap-x-2">
-      <dt className="w-28 shrink-0 text-zinc-500 dark:text-zinc-400">{label}</dt>
-      <dd className="min-w-0 text-zinc-900 dark:text-zinc-100">{children}</dd>
+      <dt className="w-28 shrink-0 text-[11px] font-semibold tracking-[0.1em] text-[#7d6c58] uppercase">{label}</dt>
+      <dd className="min-w-0 text-[#2f2822]">{children}</dd>
     </div>
   );
 }
 
 /** What a field says when the document would print nothing at all for it. */
 function NotPrinted() {
-  return <span className="text-xs text-zinc-400 dark:text-zinc-600">Not printed</span>;
+  return <span className="text-xs text-[#7d6c58]">Not printed</span>;
 }
 
 /** One stored text block, read the way the document reads it. */
@@ -27,8 +27,8 @@ function Wording({ label, value }: { label: string; value: string }) {
   const text = value.trim();
   return (
     <div>
-      <dt className="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</dt>
-      <dd className="mt-1 whitespace-pre-line text-zinc-700 dark:text-zinc-200">
+      <dt className="text-[11px] font-semibold tracking-[0.1em] text-[#7d6c58] uppercase">{label}</dt>
+      <dd className="mt-1 whitespace-pre-line text-[#3d342c]">
         {text === '' ? <NotPrinted /> : text}
       </dd>
     </div>
@@ -69,16 +69,16 @@ export function QuoteOverviewTab({
               <>
                 <Link
                   href={`/contacts/${quote.contact.id}`}
-                  className="underline-offset-2 hover:underline"
+                  className="crm-record-link"
                 >
                   {quote.contact.name}
                 </Link>
                 {quote.contact.email ? (
-                  <span className="text-zinc-500 dark:text-zinc-400"> · {quote.contact.email}</span>
+                  <span className="text-[#7d6c58]"> · {quote.contact.email}</span>
                 ) : null}
               </>
             ) : (
-              <span className="text-xs text-zinc-400 dark:text-zinc-600">
+              <span className="text-xs text-[#7d6c58]">
                 Addressed to the account
               </span>
             )}
@@ -87,11 +87,11 @@ export function QuoteOverviewTab({
           <Field label="Customer">
             <Link
               href={`/customers/${quote.customer.id}`}
-              className="underline-offset-2 hover:underline"
+              className="crm-record-link"
             >
               {quote.customer.name}
             </Link>
-            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs text-[#7d6c58]">
               {' '}
               · Account #{quote.customer.account_no}
             </span>
@@ -107,27 +107,27 @@ export function QuoteOverviewTab({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-zinc-50 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+              <thead className="bg-[#faf5ee] text-left text-[10px] font-semibold tracking-[0.12em] text-[#7d6c58] uppercase">
                 <tr>
                   {layout.columns.map((column) => (
                     <th
                       key={column.key}
                       scope="col"
                       style={{ width: column.width }}
-                      className="border-b border-zinc-200 px-3 py-2 dark:border-zinc-800"
+                      className="border-b border-[#efe4d6] px-3 py-2.5"
                     >
                       {quoteColumnHeading(column)}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              <tbody className="divide-y divide-[#f2e8db]">
                 {quote.lines.map((line) => (
-                  <tr key={line.line_no}>
+                  <tr key={line.line_no} className="crm-record-row">
                     {layout.columns.map((column) => (
                       <td
                         key={column.key}
-                        className="whitespace-pre-line px-3 py-3 align-top text-zinc-700 dark:text-zinc-300"
+                        className="whitespace-pre-line px-3 py-3 align-top text-[#3d342c]"
                       >
                         {quoteCellText(line, column) || <NotPrinted />}
                       </td>
@@ -139,7 +139,7 @@ export function QuoteOverviewTab({
           </div>
         )}
 
-        <p className="px-5 py-3 text-xs text-zinc-500 dark:text-zinc-400">
+        <p className="px-5 py-3 text-xs text-[#7d6c58]">
           The columns are the ones {quote.quote_type?.name ?? 'the generic layout'} prints. The
           document prints these cells exactly as they are stored.
         </p>
@@ -170,11 +170,11 @@ export function QuoteOverviewTab({
         <div className="flex flex-wrap items-center gap-3 px-5 py-4">
           <Link
             href={printHref}
-            className="crm-primary-button rounded-lg px-4 py-2 text-sm font-semibold transition"
+            className="crm-record-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition"
           >
             Open the printable document
           </Link>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="text-xs text-[#7d6c58]">
             The document prints the stored words and cells, so a reprint always matches the quote
             that was sent. Printing or saving as PDF uses the browser&apos;s own dialog.
           </p>

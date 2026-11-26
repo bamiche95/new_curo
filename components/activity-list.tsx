@@ -26,18 +26,28 @@ export function ActivityList({
       {activity.rows.length === 0 ? (
         <EmptyRow>No changes recorded yet.</EmptyRow>
       ) : (
-        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <ul className="divide-y divide-[#f2e8db]">
           {activity.rows.map((entry) => (
-            <li key={entry.id} className="px-5 py-4 text-sm">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <li key={entry.id} className="crm-record-row px-5 py-4 text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#7d6c58]">
                 <Pill tone={ACTIVITY_TONES[entry.action] ?? 'neutral'}>{entry.action}</Pill>
                 <span>{formatDateTime(entry.created_at)}</span>
                 {entry.actor_name ? <span>· {entry.actor_name}</span> : null}
               </div>
-              <p className="mt-2 text-zinc-700 dark:text-zinc-300">
-                {entry.field_name
-                  ? `${entry.field_name}: ${entry.old_value ?? '—'} → ${entry.new_value ?? '—'}`
-                  : (entry.description ?? '—')}
+              <p className="mt-2 text-[#3d342c]">
+                {entry.field_name ? (
+                  <>
+                    <span className="font-medium text-[#2f2822]">{entry.field_name}</span>
+                    {' — '}
+                    <span className="text-[#7d6c58] line-through decoration-[#cbb9a4]">
+                      {entry.old_value ?? '—'}
+                    </span>
+                    {' → '}
+                    <span>{entry.new_value ?? '—'}</span>
+                  </>
+                ) : (
+                  (entry.description ?? '—')
+                )}
               </p>
             </li>
           ))}

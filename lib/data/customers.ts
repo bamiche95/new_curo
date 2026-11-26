@@ -15,6 +15,12 @@ import {
   customerScopeOf,
   type CustomerScope,
 } from '@/lib/customer-scope';
+import {
+  isBlockingTier,
+  signalSummary,
+  type DuplicateMatch,
+} from '@/lib/customer-duplicates';
+import { findDuplicateCandidates } from '@/lib/data/customer-duplicates';
 import { removeCustomerDocumentFolder } from '@/lib/document-storage';
 import {
   deleteCustomFieldValues,
@@ -25,6 +31,7 @@ import {
   readCustomFieldValuesForMany,
   writeCustomFieldValues,
 } from '@/lib/data/custom-fields';
+import { rememberEmailAddressOn } from '@/lib/data/mail-linking';
 import {
   customFieldColumnKey,
   describeCustomFieldValue,
@@ -716,6 +723,20 @@ export async function updateCustomerField(input: {
         [next, onCustomer ? input.customerId : current.id]
       );
 
+      // An email cell is also the answer to "where can this customer be reached": the
+      // address history closes the old address and opens the new one in this same
+      // transaction, so mail from the address they used to have still finds them
+      // (`lib/data/mail-linking`). Without this the table kept the replaced address open,
+      // and a corrected customer's mail could keep being filed under the old one.
+      if (onCustomer && edit.kind === 'email') {
+        await rememberEmailAddressOn(connection, {
+          customerId: input.customerId,
+          contactId: null,
+          email: next,
+          now: new Date(),
+        });
+      }
+
       // A lookup id is meaningless in the trail, so record what it stands for.
       const previousLabel = lookupTable
         ? await lookupLabel(connection, lookupTable, current.current)
@@ -1059,9 +1080,26 @@ export type CustomerInput = {
   country: string;
   /** The submitted `cf_*` inputs, keyed by field key. Re-validated in the data layer. */
   customValues: CustomFieldSubmission;
+  /**
+   * The create form's "I've checked — this is a separate account" tick. Absent (as it is
+   * for the transport bridge) means the duplicate guard has not been satisfied, so Tier A
+   * matches block the save.
+   */
+  confirmDuplicate?: boolean;
 };
 
-export type CustomerWriteResult = { ok: true; id: string } | { ok: false; error: string; field?: string };
+export type CustomerWriteResult =
+  | { ok: true; id: string }
+  | {
+      ok: false;
+      error: string;
+      field?: string;
+      /**
+       * The Tier A customers that blocked a create, so the form can show them in place
+       * instead of asking the live check again.
+       */
+      candidates?: DuplicateMatch[];
+    };
 
 /** Lengths mirror the columns; the form mirrors them as `maxLength`. */
 const CUSTOMER_FIELD_LIMITS: Record<string, number> = {
@@ -1267,6 +1305,34 @@ export async function createCustomerRecord(
   const custom = await resolveCustomerCustomValues(input);
   if (!custom.ok) return custom;
 
+  // The submit guard. The form checks as you type, but a Server Action is reachable by a
+  // direct POST and that check is only as current as the page was: the same rule runs
+  // here, and a Tier A match needs the form's explicit confirmation before this account
+  // is created. Tiers B–E only ever warn on the form; they are not proof of a duplicate.
+  const duplicates = await findDuplicateCandidates(
+    {
+      name: value.name,
+      email: value.email ?? '',
+      phone: value.phone ?? '',
+      postcode: value.postcode ?? '',
+    },
+    5
+  );
+  const blocking = duplicates.filter((match) => isBlockingTier(match.tier));
+
+  if (blocking.length > 0 && input.confirmDuplicate !== true) {
+    const [first] = blocking;
+    return {
+      ok: false,
+      field: 'name',
+      error:
+        `“${first.name}” (#${first.account_no}) may already be on file — ` +
+        `${signalSummary(first.signals).toLowerCase()}. Check that account before creating another, ` +
+        'or tick “I’ve checked — this is a separate account”.',
+      candidates: blocking,
+    };
+  }
+
   // Allocated before the transaction: a clash (two creates at the same moment) is
   // caught by the unique index and reported below.
   const accountNo = await nextAccountNumber();
@@ -1314,6 +1380,17 @@ export async function createCustomerRecord(
       }
 
       await writeCustomFieldValues(connection, 'customer', customerId, custom.fields, custom.values, actor.id);
+
+      // The address the account is reachable at, on the table that keeps addresses after they
+      // change. Without this row a customer created before the migration would only ever be
+      // matched through `customers.email`, which is the live column, so the history step would
+      // skip them — and a later edit would leave no trace of where the mail used to go.
+      await rememberEmailAddressOn(connection, {
+        customerId,
+        contactId: null,
+        email: value.email,
+        now: new Date(),
+      });
 
       await runOn(
         connection,
@@ -1558,6 +1635,17 @@ export async function updateCustomer(id: string, input: CustomerInput): Promise<
           });
         }
       }
+
+      // What the account used to be reachable at stays on `customer_email_addresses`, which is
+      // what keeps mail from a former address reaching this tab after the record moves on
+      // (`lib/data/mail-linking`). Written here, in the edit's own transaction: the two tables
+      // can never disagree about where the mail goes.
+      await rememberEmailAddressOn(connection, {
+        customerId: id,
+        contactId: null,
+        email: value.email,
+        now: new Date(),
+      });
 
       await applyAddressChanges(connection, {
         customerId: id,

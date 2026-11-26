@@ -22,6 +22,7 @@ export const FROM_PARAM = 'from';
 /** The lists a record can be opened from, and how their way back reads. */
 const LISTS = [
   { path: '/customers', label: 'Back to customers' },
+  { path: '/customers/duplicates', label: 'Back to duplicates' },
   { path: '/contacts', label: 'Back to contacts' },
   { path: '/quotes', label: 'Back to quotes' },
 ] as const;

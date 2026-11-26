@@ -333,6 +333,34 @@ export async function syncMailbox(options: SyncMailboxOptions): Promise<MailboxS
   result.status = result.problems.length === 0 ? 'ok' : result.synced > 0 ? 'partial' : 'error';
   result.ok = result.problems.length === 0;
 
+  // Anything that could not be linked when it arrived — a contact added afterwards, an address
+  // put on a record the day after the mail came in — is picked up here rather than waiting for
+  // somebody to remember `npm run mail:backfill-links`. Three statements over this mailbox's
+  // unlinked rows and no server traffic at all, so it runs after every sync, including one whose
+  // folders failed: the link is about the database, not about the mailbox being reachable.
+  //
+  // It cannot spoil the run. A failure here is logged and dropped, because the folders are what
+  // the run was about and the next run tries again.
+  if (!dryRun) {
+    try {
+      const now = new Date();
+      let linked = 0;
+
+      for (const sql of [
+        mirror.linkPendingSql(true),
+        mirror.linkPendingAccountSql(true),
+        mirror.linkPendingHistorySql(true),
+      ]) {
+        linked += await changed(db, sql, [mailbox.id, now, now]);
+      }
+
+      if (linked > 0) log(`  🔗 linked ${linked} earlier message(s) to a customer`);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`  ⚠️  earlier messages could not be linked: ${reason}`);
+    }
+  }
+
   await recordMailboxHealth(db, mailbox.id, result.status, result.problems.join(' | '), dryRun);
 
   log(
@@ -712,14 +740,15 @@ async function writeBatch(
   await db.query(mirror.messageUpsertSql(rows.length), mirror.messageUpsertParams(rows));
 
   // The customer these messages belong to, worked out from the addresses while they are the only
-  // rows anybody is thinking about. It is one statement over the batch, it never overwrites a link
-  // the application already made, and it is why a customer's Emails tab fills itself as mail
-  // arrives instead of waiting for a backfill.
-  await db.query(mirror.linkMessagesSql(rows.length), [
-    now,
-    now,
-    ...rows.map((row) => storedIds.get(row.message.uid) ?? row.id),
-  ]);
+  // rows anybody is thinking about. Three statements over the same batch, in the order that makes
+  // them a precedence (`lib/exchange/mail-mirror-sql`): a live contact's address, then the
+  // account's own address, then an address that has been superseded. Each one skips rows an
+  // earlier step has already linked, and none overwrites a link the application made, which is why
+  // a customer's Emails tab fills itself as mail arrives instead of waiting for a backfill.
+  const ids = rows.map((row) => storedIds.get(row.message.uid) ?? row.id);
+  await db.query(mirror.linkMessagesSql(ids.length), [...ids, now, now]);
+  await db.query(mirror.linkAccountMessagesSql(ids.length), [...ids, now, now]);
+  await db.query(mirror.linkHistoryMessagesSql(ids.length), [...ids, now, now]);
 
   const attachments: ReturnType<typeof mirror.attachmentInsertRows> = [];
   for (const row of rows) {

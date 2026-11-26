@@ -19,6 +19,36 @@
   --accent-strong: #066849;
   --accent-soft: #e3f5eb;
   --highlight: #f2a93b;
+
+  /*
+   * The app shell's own palette: a white canvas, a warm cream sidebar and
+   * soft, raised pills. The green `--accent` above still drives the pages
+   * inside the shell; these tokens are only read by the chrome rules below.
+   */
+  --shell-bg: #ffffff;
+  --shell-sidebar: #f4ede3;
+  --shell-surface: #fffdf9;
+  --shell-line: #e8ddcf;
+  --shell-ink: #2f2822;
+  --shell-muted: #6b5f54;
+  --shell-accent: #c67f3e;
+
+  /*
+   * The record pages' palette — a customer, a contact, a quote. They carry the
+   * shell's warm cream rather than the page green, with bronze for actions and
+   * the active tab. Read by the `.crm-record*` rules further down.
+   */
+  --record-surface: #fffdf9;
+  --record-panel: #f8f3ec;
+  --record-line: #e8ddcf;
+  --record-line-soft: #efe4d6;
+  --record-ink: #2f2822;
+  --record-muted: #6b5f54;
+  --record-muted-soft: #7d6c58;
+  --record-accent: #c67f3e;
+  --record-accent-strong: #a5652c;
+  --record-accent-deep: #5b4023;
+  --record-accent-soft: #f3ece2;
 }
 
 @theme inline {
@@ -35,38 +65,107 @@ body {
 }
 
 .crm-shell {
-  background-color: var(--background);
+  background-color: var(--shell-bg);
 }
 
+/*
+ * The top bar is a quiet white strip over the white canvas: no hard rule, just a
+ * hairline at the bottom and a blur so a scrolled page slides under it.
+ */
 .crm-header {
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  border-color: var(--line);
-  box-shadow: 0 1px 0 rgb(21 62 43 / 3%), 0 8px 24px rgb(21 62 43 / 4%);
+  background: color-mix(in srgb, var(--shell-bg) 88%, transparent);
+  border-color: color-mix(in srgb, var(--shell-line) 52%, transparent);
+  box-shadow: 0 1px 0 rgb(93 72 48 / 4%);
   backdrop-filter: blur(14px);
 }
 
 /*
- * The collapsible sidebar sharing the header's translucent surface, so the shell
- * reads as one piece of chrome.
+ * The sidebar is the shell's one warm surface. It runs the full height of the
+ * viewport, carries the brand, and holds the raised active pill that anchors the
+ * current page; the hairline keeps it distinct from the white canvas.
  */
 .crm-sidebar {
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
-  backdrop-filter: blur(14px);
+  background: var(--shell-sidebar);
+  border-color: var(--shell-line);
 }
 
 .crm-brand-mark {
-  background: var(--accent);
-  color: white;
-  box-shadow: 0 5px 12px rgb(8 127 91 / 22%);
+  background: linear-gradient(150deg, #d39250, var(--shell-accent));
+  color: #fffaf3;
+  box-shadow: 0 6px 14px rgb(150 96 42 / 24%);
 }
 
 .crm-nav-link {
-  color: var(--muted);
+  color: var(--shell-muted);
 }
 
 .crm-nav-link:hover {
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  background: color-mix(in srgb, #ffffff 62%, var(--shell-sidebar));
+  color: var(--shell-ink);
+}
+
+/*
+ * The current page's row: a warm off-white pill lifted off the sidebar by a soft
+ * shadow and a hairline ring. The amber marker is drawn by the row itself in
+ * `app-shell.tsx`, so it can disappear with the label on the icon rail.
+ */
+.crm-nav-active {
+  background: var(--shell-surface);
+  color: var(--shell-ink);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--shell-line) 88%, transparent),
+    0 10px 22px rgb(93 72 48 / 10%),
+    0 1px 2px rgb(93 72 48 / 6%);
+}
+
+/* The header's circular controls: search shortcut, mail bell, avatar. */
+.crm-icon-button,
+.crm-avatar {
+  border: 1px solid var(--shell-line);
+  background: var(--shell-surface);
+  color: var(--shell-ink);
+  box-shadow: 0 8px 18px rgb(93 72 48 / 8%), 0 1px 2px rgb(93 72 48 / 5%);
+}
+
+.crm-icon-button:hover,
+.crm-avatar:hover {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--shell-accent) 30%, var(--shell-line));
+}
+
+.crm-avatar {
+  letter-spacing: 0.02em;
+}
+
+/* The header's search pill: a soft inset well that warms when focused. */
+.crm-search-field {
+  border: 1px solid var(--shell-line);
+  background: color-mix(in srgb, #ffffff 68%, var(--shell-sidebar));
+  box-shadow: inset 0 1px 2px rgb(93 72 48 / 5%);
+}
+
+.crm-search-field:focus-within {
+  border-color: color-mix(in srgb, var(--shell-accent) 45%, var(--shell-line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--shell-accent) 14%, transparent);
+}
+
+/* The sidebar footer's sign-out row, shaped like the nav rows above it. */
+.crm-logout-button {
+  border: 1px solid color-mix(in srgb, var(--shell-line) 80%, transparent);
+  background: color-mix(in srgb, var(--shell-surface) 70%, transparent);
+  color: var(--shell-ink);
+}
+
+.crm-logout-button:hover {
+  background: var(--shell-surface);
+  border-color: var(--shell-line);
+  box-shadow: 0 8px 18px rgb(93 72 48 / 8%);
+}
+
+/* Inside the chrome, keyboard focus is amber rather than the pages' green. */
+.crm-header :focus-visible,
+.crm-sidebar :focus-visible {
+  outline-color: color-mix(in srgb, var(--shell-accent) 55%, transparent);
 }
 
 .crm-panel {
@@ -228,6 +327,153 @@ body {
 
 .crm-section-heading {
   border-color: var(--line);
+}
+
+/*
+ * ── Record pages ─────────────────────────────────────────────────────────────
+ * The identity card, section cards, tabs and actions shared by `/customers/<id>`,
+ * `/contacts/<id>` and `/quotes/<id>`. They are scoped by a `.crm-record`
+ * wrapper, so the green page accent still drives the tables, forms and mail
+ * views inside the shell until those are restyled in turn.
+ */
+.crm-record-card {
+  border-color: var(--record-line);
+  background: var(--record-surface);
+  box-shadow: 0 10px 26px rgb(75 55 35 / 7%), 0 1px 2px rgb(75 55 35 / 4%);
+}
+
+.crm-record-hero {
+  background:
+    radial-gradient(120% 150% at 0% 0%, rgb(198 127 62 / 11%), transparent 54%),
+    linear-gradient(180deg, #fffdf9, #fbf6ee);
+}
+
+.crm-record-hero-rule {
+  background: linear-gradient(90deg, #eed4b6, #c67f3e 42%, #e6cba9);
+}
+
+.crm-record-avatar {
+  border: 1px solid #e9d7bf;
+  background: linear-gradient(160deg, #fffdf9, #f4e7d4);
+  color: var(--record-accent-deep);
+  box-shadow: inset 0 0 0 4px #fffdf9, 0 8px 18px rgb(150 96 42 / 15%);
+}
+
+.crm-record-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--record-muted-soft);
+}
+
+.crm-record-meta-item {
+  border: 1px solid var(--record-line-soft);
+  background: rgb(255 255 255 / 64%);
+}
+
+.crm-record-row {
+  transition: background-color 150ms ease;
+}
+
+.crm-record-row:hover {
+  background: #fbf5ec;
+}
+
+/* Actions: bronze, the lightest gradient stop still clears 4.5:1 on #fffaf3. */
+.crm-record-primary {
+  border: 1px solid #8f5424;
+  background: linear-gradient(150deg, #9f6029, #85501f);
+  color: #fffaf3;
+  box-shadow: 0 6px 16px rgb(150 96 42 / 24%), inset 0 1px 0 rgb(255 255 255 / 16%);
+}
+
+.crm-record-primary:hover:not(:disabled) {
+  border-color: #7c4919;
+  background: linear-gradient(150deg, #8d5524, #74421a);
+  box-shadow: 0 9px 20px rgb(132 80 32 / 28%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  transform: translateY(-1px);
+}
+
+.crm-record-primary:disabled {
+  opacity: 0.55;
+  transform: none;
+}
+
+.crm-record-secondary {
+  border: 1px solid var(--record-line);
+  background: var(--record-surface);
+  color: var(--record-ink);
+}
+
+.crm-record-secondary:hover:not(:disabled) {
+  border-color: #d9c3a6;
+  background: var(--record-panel);
+  color: var(--record-accent-deep);
+}
+
+.crm-record-secondary:disabled {
+  opacity: 0.5;
+}
+
+.crm-record-link {
+  color: #8d622c;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgb(198 127 62 / 40%);
+  text-underline-offset: 3px;
+  transition: color 150ms ease, text-decoration-color 150ms ease;
+}
+
+.crm-record-link:hover {
+  color: var(--record-accent-deep);
+  text-decoration-color: currentColor;
+}
+
+/* The tab strip: a cream track with the current tab raised out of it. */
+.crm-tab-track {
+  border-color: var(--record-line);
+  background: var(--record-panel);
+}
+
+.crm-tab {
+  border: 1px solid transparent;
+  color: var(--record-muted);
+}
+
+.crm-tab:hover {
+  background: rgb(255 255 255 / 68%);
+  color: var(--record-accent-deep);
+}
+
+.crm-tab[aria-current='page'] {
+  border-color: var(--record-line);
+  background: var(--record-surface);
+  color: var(--record-accent-deep);
+  font-weight: 600;
+  box-shadow: 0 6px 14px rgb(150 96 42 / 14%), 0 1px 2px rgb(93 72 48 / 6%);
+}
+
+.crm-tab-count {
+  background: rgb(255 255 255 / 72%);
+  color: var(--record-muted);
+}
+
+.crm-tab[aria-current='page'] .crm-tab-count {
+  background: var(--record-accent-soft);
+  color: var(--record-accent-strong);
+}
+
+.crm-no-scrollbar {
+  scrollbar-width: none;
+}
+
+.crm-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.crm-record :focus-visible {
+  outline-color: color-mix(in srgb, var(--record-accent) 60%, transparent);
 }
 
 .crm-dialog::backdrop {

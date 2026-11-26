@@ -530,7 +530,10 @@ function textParts(body: Buffer, contentType: string): PartCandidates {
 }
 
 /**
- * A one-line preview of a message, for the list.
+ * A short preview of a message, for the list.
+ *
+ * One break per line the message had: `tidy` keeps them, because the customer's Emails tab splits
+ * this string back into a body, a signature and a quoted reply (`lib/mail-preview`).
  *
  * `null` when the window holds nothing readable — a body that is entirely an attachment, a
  * base64 part cut off mid-stream, a message whose headers and stylesheet alone filled the
@@ -561,7 +564,7 @@ export type MessageBodies = { text: string | null; html: string | null };
  * The mirror stores envelopes; opening a message is what downloads its body, and this is the
  * half that turns those bytes into two strings. Markup is left alone here, because the HTML
  * is what the reading pane shows in a sandboxed frame, whereas `snippetFromSource` is the
- * caller that wants it flattened into one line.
+ * caller that wants it reduced to a preview.
  */
 export function bodyFromSource(source: Buffer): MessageBodies {
   const bodyStart = headerEnd(source);
@@ -669,8 +672,11 @@ function stripHtml(html: string): string {
       .replace(/<head\b[\s\S]*?<\/head\s*>/gi, ' ')
       .replace(/<xml\b[\s\S]*?<\/xml\s*>/gi, ' ')
       .replace(/<title\b[\s\S]*?<\/title\s*>/gi, ' ')
-      .replace(/<br\s*\/?>/gi, ' ')
-      .replace(/<\/(p|div|tr|li|h[1-6]|table|blockquote)\s*>/gi, ' ')
+      // A break is kept, not flattened: it is the only thing in an HTML part that says where the
+      // body ended and the signature began, and `tidy` now preserves it. `<br>` and a closing
+      // block tag are the two ways a mail client writes one.
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|tr|li|h[1-6]|table|blockquote)\s*>/gi, '\n')
       .replace(/<[^>]*>/g, ' ')
       // A tag the window cut in half — `<span style="font-size:12.0p` has no `>` to close it, so
       // the rule above cannot match it and the attribute list would become the preview — and the
@@ -701,7 +707,14 @@ function entityChar(point: number): string {
 }
 
 /**
- * Collapses a decoded part into one line, or rejects it.
+ * Collapses a decoded part into a short preview, or rejects it.
+ *
+ * Line breaks survive, spaces do not. A preview that keeps no breaks is one run-on sentence — the
+ * body, the sign-off and the quoted reply underneath all run together, which is what the customer's
+ * Emails tab used to show. One break per line is enough for `buildMailPreview` to tell the blocks
+ * apart, and runs of breaks collapse because a 400-character preview cannot afford two characters
+ * per paragraph. This applies to mail mirrored from now on; rows already in the table keep the flat
+ * string they were stored with and are split from the words alone.
  *
  * The rejection matters as much as the tidying: a base64 part cut off mid-stream, or a text
  * part whose charset was mislabelled, decodes to replacement characters, and a snippet of
@@ -712,7 +725,10 @@ function entityChar(point: number): string {
 function tidy(text: string): string | null {
   const clean = text
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{2,}/g, '\n')
     .trim();
 
   if (!/[\p{L}\p{N}]/u.test(clean)) return null;
@@ -720,7 +736,9 @@ function tidy(text: string): string | null {
   const garbled = (clean.match(/\uFFFD/g) ?? []).length;
   if (garbled / clean.length > 0.02) return null;
 
-  return clean.length <= SNIPPET_CHARS ? clean : clean.slice(0, SNIPPET_CHARS);
+  const cut = clean.length <= SNIPPET_CHARS ? clean : clean.slice(0, SNIPPET_CHARS);
+  // The cut can land on a break, and a value that ends in whitespace is a value MySQL pads.
+  return cut.trim();
 }
 
 /* ------------------------------------------------------------------------------------------

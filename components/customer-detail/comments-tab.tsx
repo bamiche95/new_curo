@@ -22,7 +22,7 @@ function highlightedContent(content: string, mentions: MentionRef[]) {
     index % 2 === 1 ? (
       <mark
         key={`${part}-${index}`}
-        className="rounded bg-amber-100 px-1 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100"
+        className="rounded bg-[#f7e3bb] px-1 text-[#7a4b12]"
       >
         {part}
       </mark>
@@ -65,10 +65,10 @@ export function CommentsTab({
       {communications.rows.length === 0 ? (
         <EmptyRow>No communications recorded.</EmptyRow>
       ) : (
-        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <ul className="divide-y divide-[#f2e8db]">
           {communications.rows.map((item) => (
-            <li key={item.id} className="px-5 py-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <li key={item.id} className="crm-record-row px-5 py-4">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#7d6c58]">
                 <Pill>{item.communication_type}</Pill>
                 <span>{formatDateTime(item.created_at)}</span>
                 {item.author_name ? <span>· {item.author_name}</span> : null}
@@ -78,19 +78,19 @@ export function CommentsTab({
                   </span>
                 ) : null}
               </div>
-              <p className="mt-2 whitespace-pre-line text-sm text-zinc-700 dark:text-zinc-300">
+              <p className="mt-2 whitespace-pre-line text-sm text-[#3d342c]">
                 {highlightedContent(item.content, item.mentions)}
               </p>
               {item.mentions.length > 0 ? (
-                <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[#7d6c58]">
                   <span>Tagged:</span>
                   {item.mentions.map((mention) => (
                     <span
                       key={`${mention.kind}:${mention.id}`}
-                      className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#f3ece2] px-2 py-0.5 text-[#5b4023]"
                     >
                       {mention.name}
-                      <span className="text-[10px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                      <span className="text-[10px] tracking-wide text-[#8d622c] uppercase">
                         {mention.kind === 'contact' ? 'contact' : 'person'}
                       </span>
                     </span>

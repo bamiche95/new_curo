@@ -92,8 +92,8 @@ export function QuotesTab({
 
   return (
     <SectionCard title="Quotes" count={quotes.length}>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
-        <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efe4d6] px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[#7d6c58]">
           {quotes.length > 0 ? (
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <input
@@ -113,7 +113,7 @@ export function QuotesTab({
               : 'Marking hides a quote until an administrator approves the deletion.'}
           </span>
           {error ? (
-            <span role="alert" className="text-red-600 dark:text-red-400">
+            <span role="alert" className="text-[#9c3d32]">
               {error}
             </span>
           ) : null}
@@ -133,7 +133,7 @@ export function QuotesTab({
           ) : null}
           <Link
             href={`/quotes/new?customer=${customerId}`}
-            className="crm-primary-button rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+            className="crm-record-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition"
           >
             New quote
           </Link>
@@ -143,12 +143,12 @@ export function QuotesTab({
       {quotes.length === 0 ? (
         <EmptyRow>No quotes yet.</EmptyRow>
       ) : (
-        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <ul className="divide-y divide-[#f2e8db]">
           {quotes.map((quote) => (
             <li
               key={quote.id}
-              className={`flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm ${
-                selected[quote.id] ? 'bg-zinc-50 dark:bg-zinc-900/60' : ''
+              className={`crm-record-row flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm ${
+                selected[quote.id] ? 'bg-[#f8f0e4]' : ''
               }`}
             >
               <div className="flex min-w-0 items-start gap-3">
@@ -163,17 +163,17 @@ export function QuotesTab({
                 <div>
                   <Link
                     href={`/quotes/${quote.id}`}
-                    className="font-medium text-zinc-900 hover:underline dark:text-zinc-100"
+                    className="font-medium text-[#2f2822] hover:text-[#5b4023] hover:underline"
                   >
                     {quote.quote_name}
                   </Link>
                   <Link
                     href={`/quotes/${quote.id}/print`}
-                    className="ml-2 text-xs text-zinc-500 underline-offset-2 hover:underline dark:text-zinc-400"
+                    className="crm-record-link ml-2 text-xs"
                   >
                     Print
                   </Link>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  <p className="text-xs text-[#7d6c58]">
                     {quote.quote_no ?? 'No number'} · {formatDate(quote.quote_date)}
                     {quote.valid_until ? ` · valid until ${formatDate(quote.valid_until)}` : ''}
                     {quote.quote_type_name ? ` · ${quote.quote_type_name}` : ''}
@@ -181,7 +181,7 @@ export function QuotesTab({
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-zinc-700 dark:text-zinc-300">{formatMoney(quote.amount, quote.currency)}</span>
+                <span className="font-medium text-[#2f2822] tabular-nums">{formatMoney(quote.amount, quote.currency)}</span>
                 <Pill tone={QUOTE_TONES[quote.status] ?? 'neutral'}>{quote.status}</Pill>
               </div>
             </li>

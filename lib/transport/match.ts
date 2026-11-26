@@ -1,33 +1,20 @@
 /**
- * Name/postcode normalisation shared by the CRM's transport matching and the
- * transport bridge. Kept dependency-free so it can be imported from route handlers
- * and from the browser-safe job tab types.
+ * Name/postcode normalisation shared by the CRM's transport matching and the transport
+ * bridge.
  *
- * This mirrors `D:\transport-app\src\lib\customer-match.ts`; the two apps cannot share
- * a module across repositories, so the rules are duplicated deliberately and tested
- * together by the bridge E2E checklist.
+ * The rules themselves now live in `lib/customer-duplicates.ts`, where the duplicates
+ * screen, the create form's live check and `npm run db:check-duplicates` use exactly the
+ * same ones. This module keeps the names the bridge and the route handler already
+ * import, so nothing on their side had to move — one rule, one place.
+ *
+ * The transport app itself (`D:\transport-app\src\lib\customer-match.ts`) still carries
+ * its own copy: the two repositories cannot share a module, so the rules are duplicated
+ * deliberately there and tested together by the bridge E2E checklist.
  */
 
-const LEGAL_SUFFIXES = /\b(ltd|limited|plc|llp|co|company)\b/g;
+import { normalizeCompanyName, normalizePostcode } from '@/lib/customer-duplicates';
 
-export function normalizeCompanyName(value: string | null | undefined): string {
-  return String(value ?? '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(LEGAL_SUFFIXES, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function normalizePostcode(value: string | null | undefined): string {
-  return String(value ?? '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .replace(/O/g, '0');
-}
+export { normalizeCompanyName, normalizePostcode };
 
 export function isExactCustomerMatch(
   left: { name: string; postcode: string | null },
@@ -43,3 +30,4 @@ export function isExactCustomerMatch(
   // treated as exact by the dedupe rules.
   return leftPostcode !== '' && leftPostcode === rightPostcode;
 }
+

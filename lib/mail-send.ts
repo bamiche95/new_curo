@@ -23,6 +23,7 @@ import 'server-only';
 import type { ImapFlow } from 'imapflow';
 
 import { mailboxCredentials, mailboxSmtpSettings } from '@/lib/data/exchange-mailboxes';
+import { linkSentMessage } from '@/lib/data/mail-linking';
 import { saveSentMessage, sentFolderFor } from '@/lib/data/mail-mirror';
 import {
   describeImapFailure,
@@ -54,6 +55,16 @@ export type SendMailInput = {
   /** The conversation so far, oldest first, without angle brackets. */
   references?: string[];
   attachments?: OutgoingAttachment[];
+  /**
+   * The signed-in user, recorded as `linked_by` on the mirrored copy. Absent for a caller that is
+   * not somebody pressing Send, in which case nothing is linked here and the sync links the copy
+   * on its next run.
+   */
+  linkedBy?: string | null;
+  /** The customer the compose window was opened for (`?customer=`), when it named one. */
+  customerId?: string | null;
+  /** The contact the compose window was opened for (`?contact=`), when it named one. */
+  contactId?: string | null;
 };
 
 export type SendMailResult =
@@ -143,12 +154,43 @@ export async function sendMail(input: SendMailInput): Promise<SendMailResult> {
     transport.close();
   }
 
-  return fileSentCopy({
+  const result = await fileSentCopy({
     mailboxId: input.mailboxId,
     raw,
     body: { text: input.text || null, html: input.html || null },
     knownFolder: account.sentFolder,
   });
+
+  /**
+   * The copy is filed; now say who it was with.
+   *
+   * This is the only place a sent message is linked before the sync sees it, and it is what puts
+   * a message typed on a customer's page on their Emails tab without waiting for the next run.
+   * It cannot fail the send: the message has been delivered already, and the sync's own address
+   * rule (`lib/exchange/mail-mirror-sql`) links the row on its next pass regardless. So nothing
+   * here is reported — a `note` would turn a clean "sent" into a warning about filing
+   * (`mail-actions` words it that way), and "the recipient is not in the CRM yet" is not a
+   * delivery problem.
+   *
+   * A blind copy is deliberately not consulted: an IMAP envelope never carries `Bcc`, so the
+   * sync could never have linked a message that was only blind-copied either, and the two answers
+   * have to agree.
+   */
+  if (result.ok && result.messageId && input.linkedBy) {
+    try {
+      await linkSentMessage({
+        messageId: result.messageId,
+        linkedBy: input.linkedBy,
+        customerId: input.customerId ?? null,
+        contactId: input.contactId ?? null,
+        recipients: [...to, ...cc],
+      });
+    } catch {
+      // Silent by design. See above.
+    }
+  }
+
+  return result;
 }
 
 /** Splits, trims and de-duplicates an address field. `a@x, b@x; c@x` is three recipients. */

@@ -32,6 +32,7 @@ import {
   readCustomFieldValuesForMany,
   writeCustomFieldValues,
 } from '@/lib/data/custom-fields';
+import { rememberEmailAddressOn } from '@/lib/data/mail-linking';
 import { customerScopeOf, type CustomerScope } from '@/lib/customer-scope';
 import {
   queryOne,
@@ -501,6 +502,16 @@ export async function createContact(input: ContactInput): Promise<ContactWriteRe
         [id, value.customerId, value.firstName, value.lastName, value.email, value.phone]
       );
 
+      // The address this person is reachable at, on the table that keeps addresses after they
+      // change (`lib/data/mail-linking`). A contact added now is matched by the sync either way —
+      // this is what makes the *next* edit keep their old address working.
+      await rememberEmailAddressOn(connection, {
+        customerId: value.customerId,
+        contactId: id,
+        email: value.email,
+        now: new Date(),
+      });
+
       await writeCustomFieldValues(connection, 'contact', id, custom.fields, custom.values, actor.id);
 
       await logActivityOn(connection, {
@@ -603,6 +614,25 @@ export async function updateContact(contactId: string, input: ContactInput): Pro
 
       const name = contactName(value.firstName, value.lastName);
 
+      // Where this person can be reached, before and after: the row they had under their old
+      // customer is closed when the contact moves house, and the address they have now is opened
+      // under the customer that keeps them (`lib/data/mail-linking`).
+      const now = new Date();
+      if (moved) {
+        await rememberEmailAddressOn(connection, {
+          customerId: current.customer_id,
+          contactId,
+          email: null,
+          now,
+        });
+      }
+      await rememberEmailAddressOn(connection, {
+        customerId: value.customerId,
+        contactId,
+        email: value.email,
+        now,
+      });
+
       await writeCustomFieldValues(connection, 'contact', contactId, custom.fields, custom.values, actor.id);
 
       for (const change of customChanges) {
@@ -651,6 +681,121 @@ export async function updateContact(contactId: string, input: ContactInput): Pro
   } catch (error) {
     console.error('[contacts] update failed', error);
     return { ok: false, error: 'Could not save the contact. Please try again.' };
+  }
+}
+
+/** What one address edit did, or why it could not be made. */
+export type ContactEmailResult =
+  | {
+      ok: true;
+      /** The address as stored now; null when the field was cleared. */
+      email: string | null;
+      /** The address the contact had before this edit. */
+      previous: string | null;
+      /** The customer whose trail and address history this edit touched. */
+      customerId: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      field?: string;
+      /**
+       * True when the contact itself is gone (deleted, or hidden by the account's scope).
+       * The campaign page uses it to fall back to the customer's own address record instead
+       * of reporting a dead end; a *validation* failure must never be retried elsewhere.
+       */
+      missing?: boolean;
+    };
+
+/**
+ * Changes one contact's email and nothing else.
+ *
+ * The bounce report on a campaign corrects the address a person will be mailed at next
+ * time; it must not touch their name, phone or custom fields, which is why it does not go
+ * through `updateContact` (that one needs a whole valid form and would re-point the
+ * contact's customer as a side effect of the picker's default).
+ *
+ * What it does share is the bookkeeping an address edit owes: the old address is closed and
+ * the new one opened on `customer_email_addresses` (`rememberEmailAddressOn`), and one
+ * `CONTACT_UPDATED` row lands on the customer's Updates trail — both inside the same
+ * transaction, so the record, its mail history and its audit trail cannot disagree.
+ */
+export async function updateContactEmail(
+  contactId: string,
+  email: string
+): Promise<ContactEmailResult> {
+  const actor = await verifySession();
+  const scope = customerScopeOf(actor);
+
+  const trimmed = String(email ?? '').trim();
+  if (trimmed.length > CONTACT_LIMITS.email) {
+    return { ok: false, error: `Email is limited to ${CONTACT_LIMITS.email} characters.`, field: 'email' };
+  }
+  if (trimmed !== '' && !EMAIL_PATTERN.test(trimmed)) {
+    return { ok: false, error: 'That does not look like an email address.', field: 'email' };
+  }
+
+  const next = trimmed === '' ? null : trimmed;
+
+  try {
+    return await withTransaction(async (connection) => {
+      // The row is locked before it is read, so two corrections landing together cannot
+      // both close the same address and both open a new one.
+      const current = await queryOneOn<{
+        customer_id: string;
+        email: string | null;
+      }>(
+        connection,
+        `SELECT t.customer_id, t.email
+           FROM contacts t
+           JOIN customers cu ON cu.id = t.customer_id
+          WHERE t.id = ?${scope ? ` AND ${scope.sql}` : ''}
+          LIMIT 1
+          FOR UPDATE`,
+        [contactId, ...(scope?.params ?? [])]
+      );
+      if (!current) {
+        return { ok: false as const, error: 'That contact no longer exists.', missing: true };
+      }
+
+      // Nothing changed: leave the row, its mail history and the trail alone.
+      if (current.email === next) {
+        return {
+          ok: true as const,
+          email: current.email,
+          previous: current.email,
+          customerId: current.customer_id,
+        };
+      }
+
+      await runOn(connection, 'UPDATE contacts SET email = ? WHERE id = ?', [next, contactId]);
+
+      await rememberEmailAddressOn(connection, {
+        customerId: current.customer_id,
+        contactId,
+        email: next,
+        now: new Date(),
+      });
+
+      await logFieldChangeOn(connection, {
+        customerId: current.customer_id,
+        entityId: contactId,
+        fieldName: 'email',
+        previous: current.email,
+        next,
+        actorId: actor.id,
+      });
+
+      return {
+        ok: true as const,
+        email: next,
+        previous: current.email,
+        customerId: current.customer_id,
+      };
+    });
+  } catch (error) {
+    console.error('[contacts] email update failed', error);
+    return { ok: false, error: 'Could not save the new address. Please try again.' };
   }
 }
 

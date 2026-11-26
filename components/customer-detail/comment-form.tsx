@@ -13,16 +13,16 @@ import type { ContactRow } from '@/lib/data/types';
 const initialState: CommentFormState = {};
 
 const textareaClasses =
-  'mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-zinc-500 focus:ring-2 focus:ring-zinc-300 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:ring-zinc-700';
+  'mt-1 w-full rounded-xl border border-[#e2d3bd] bg-white px-3 py-2 text-sm text-[#2f2822] outline-none transition focus:border-[#c67f3e] focus:ring-2 focus:ring-[#f0d9bd] disabled:opacity-60';
 
 const buttonClasses =
-  'rounded-lg bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200';
+  'crm-record-primary rounded-full px-3.5 py-1.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60';
 
 const quietButtonClasses =
-  'shrink-0 rounded-md border border-zinc-300 px-2 py-1 text-xs text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800';
+  'shrink-0 rounded-full border border-[#e5d7c5] bg-[#fffdf9] px-2.5 py-1 text-xs text-[#6b5f54] transition hover:bg-[#f6eee3] hover:text-[#5b4023] disabled:opacity-50';
 
 const chipClasses =
-  'inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200';
+  'inline-flex items-center gap-1 rounded-full bg-[#f3ece2] px-2 py-0.5 text-xs text-[#5b4023]';
 
 /**
  * The comment composer: a textarea plus an `@` mention picker over the colleagues and
@@ -157,13 +157,13 @@ export function CommentForm({
   };
 
   return (
-    <form action={formAction} className="border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
+    <form action={formAction} className="border-b border-[#efe4d6] bg-[#fdf9f2] px-5 py-4">
       <input type="hidden" name="customerId" value={customerId} />
       {submitted.map((tag) => (
         <input key={tag.value} type="hidden" name="mentions" value={tag.value} />
       ))}
 
-      <label htmlFor={`comment-${customerId}`} className="block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+      <label htmlFor={`comment-${customerId}`} className="block text-[11px] font-semibold tracking-[0.1em] text-[#7d6c58] uppercase">
         Add a comment
       </label>
 
@@ -205,10 +205,10 @@ export function CommentForm({
             id={listId}
             role="listbox"
             aria-label="Tag a colleague or contact"
-            className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-950"
+            className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-[#e5d7c5] bg-[#fffdf9] py-1 shadow-[0_18px_40px_rgb(75_55_35_/_16%)]"
           >
             {matches.length === 0 ? (
-              <li className="px-3 py-2 text-sm text-zinc-500 dark:text-zinc-400">
+              <li className="px-3 py-2 text-sm text-[#7d6c58]">
                 {options.length === 0
                   ? 'No colleagues or contacts to tag yet.'
                   : 'No colleague or contact matches that.'}
@@ -224,13 +224,13 @@ export function CommentForm({
                   onMouseEnter={() => setHighlight({ query, index })}
                   onClick={() => insert(option)}
                   className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm ${
-                    index === active ? 'bg-zinc-100 dark:bg-zinc-800' : ''
+                    index === active ? 'bg-[#f3ece2]' : ''
                   }`}
                 >
-                  <span className="text-zinc-900 dark:text-zinc-100">{option.name}</span>
-                  <span className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span className="text-[#2f2822]">{option.name}</span>
+                  <span className="flex items-center gap-2 text-xs text-[#7d6c58]">
                     {option.detail ? <span>{option.detail}</span> : null}
-                    <span className="rounded-full bg-zinc-100 px-1.5 text-[10px] uppercase tracking-wide text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                    <span className="rounded-full bg-[#f3ece2] px-1.5 text-[10px] tracking-wide text-[#8d622c] uppercase">
                       {option.kind === 'contact' ? 'Contact' : 'Person'}
                     </span>
                   </span>
@@ -258,7 +258,7 @@ export function CommentForm({
         {submitted.map((tag) => (
           <span key={tag.value} className={chipClasses}>
             {tag.name}
-            <span className="text-[10px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            <span className="text-[10px] tracking-wide text-[#8d622c] uppercase">
               {tag.kind === 'contact' ? 'contact' : 'person'}
             </span>
             <button
@@ -266,7 +266,7 @@ export function CommentForm({
               aria-label={`Remove ${tag.name}`}
               disabled={pending}
               onClick={() => setTagged((current) => current.filter((item) => item.value !== tag.value))}
-              className="text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+              className="text-[#7d6c58] transition hover:text-[#5b4023]"
             >
               ✕
             </button>
@@ -281,13 +281,13 @@ export function CommentForm({
       </div>
 
       {state.error ? (
-        <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-2 text-sm text-[#9c3d32]">
           {state.error}
         </p>
       ) : null}
 
       {state.success ? (
-        <p aria-live="polite" className="mt-2 text-sm text-green-700 dark:text-green-400">
+        <p aria-live="polite" className="mt-2 text-sm text-[#3c6b3f]">
           {state.success}
         </p>
       ) : null}

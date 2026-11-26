@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { ChartViewMore } from '@/components/dashboard/chart-view-more';
 import { formatNumber } from '@/lib/format';
 
 /** One arc of the ring: a status, the colour its badge carries, and its customers. */
@@ -28,15 +29,57 @@ function percentLabel(percent: number): string {
   return percent >= 10 ? `${Math.round(percent)}%` : `${percent.toFixed(1)}%`;
 }
 
+/** A slice with its share of the ring worked out — all a legend row reads. */
+type LegendSegment = StatusSlice & { percent: number };
+
+/** One row of the legend: colour, name (a link to the filtered table), count, share. */
+function LegendRow({ segment }: { segment: LegendSegment }) {
+  return (
+    <li className="flex items-center gap-2.5 text-sm">
+      <span
+        aria-hidden="true"
+        className="size-2.5 shrink-0 rounded-full border border-black/10 dark:border-white/20"
+        style={{ backgroundColor: segment.colour ?? NO_COLOUR }}
+      />
+      <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-300">
+        {segment.href ? (
+          <Link href={segment.href} className="underline-offset-2 hover:underline">
+            {segment.name}
+          </Link>
+        ) : (
+          segment.name
+        )}
+      </span>
+      <span className="shrink-0 font-medium tabular-nums text-zinc-900 dark:text-zinc-100">
+        {formatNumber(segment.count)}
+      </span>
+      <span className="w-11 shrink-0 text-right text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+        {percentLabel(segment.percent)}
+      </span>
+    </li>
+  );
+}
+
 /**
  * Customers by status as a donut, with the same numbers spelled out beside it.
  *
  * Both halves are server-rendered and neither needs JavaScript: the ring is plain
  * SVG (each arc carries a `<title>`, so a hover still names it) and the legend is a
  * list of links to the filtered table. The ring itself is marked decorative — the
- * legend is the accessible copy of the same figures.
+ * legend is the accessible copy of the same figures. Only the first `limit` rows
+ * stay in view, with the rest folded behind a "View more" disclosure, so a long list
+ * of statuses does not stretch the card.
  */
-export function StatusDonutChart({ slices, total }: { slices: StatusSlice[]; total: number }) {
+export function StatusDonutChart({
+  slices,
+  total,
+  limit = 4,
+}: {
+  slices: StatusSlice[];
+  total: number;
+  /** How many legend rows stay in view before the rest fold behind "View more". */
+  limit?: number;
+}) {
   const counted = slices.reduce((sum, slice) => sum + slice.count, 0);
   // A status switched off counts in neither breakdown, so the ring closes over it
   // instead of leaving a gap that reads as a bug.
@@ -60,6 +103,12 @@ export function StatusDonutChart({ slices, total }: { slices: StatusSlice[]; tot
     // during render.
     offset: (arcs.slice(0, index).reduce((total, previous) => total + previous.count, 0) / sum) * 100,
   }));
+
+  // A long list of statuses is what makes this card tall, so the tail waits behind a
+  // disclosure. Every row is still in the page — and every arc still in the ring — it
+  // just is not in the way until it is asked for.
+  const shown = segments.slice(0, limit);
+  const folded = segments.slice(limit);
 
   return (
     <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
@@ -94,32 +143,23 @@ export function StatusDonutChart({ slices, total }: { slices: StatusSlice[]; tot
         </div>
       </div>
 
-      <ul className="w-full min-w-0 space-y-2.5">
-        {segments.map((segment) => (
-          <li key={segment.id} className="flex items-center gap-2.5 text-sm">
-            <span
-              aria-hidden="true"
-              className="size-2.5 shrink-0 rounded-full border border-black/10 dark:border-white/20"
-              style={{ backgroundColor: segment.colour ?? NO_COLOUR }}
-            />
-            <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-300">
-              {segment.href ? (
-                <Link href={segment.href} className="underline-offset-2 hover:underline">
-                  {segment.name}
-                </Link>
-              ) : (
-                segment.name
-              )}
-            </span>
-            <span className="shrink-0 font-medium tabular-nums text-zinc-900 dark:text-zinc-100">
-              {formatNumber(segment.count)}
-            </span>
-            <span className="w-11 shrink-0 text-right text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-              {percentLabel(segment.percent)}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <div className="w-full min-w-0">
+        <ul className="space-y-2.5">
+          {shown.map((segment) => (
+            <LegendRow key={segment.id} segment={segment} />
+          ))}
+        </ul>
+
+        {folded.length > 0 ? (
+          <ChartViewMore count={folded.length}>
+            <ul className="space-y-2.5">
+              {folded.map((segment) => (
+                <LegendRow key={segment.id} segment={segment} />
+              ))}
+            </ul>
+          </ChartViewMore>
+        ) : null}
+      </div>
     </div>
   );
 }

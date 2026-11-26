@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { formatNumber } from '@/lib/format';
+import { RecordCard } from '@/components/record-page/record-card';
 import { QUOTE_TONES } from '@/lib/quote-query';
 
 /**
@@ -41,24 +41,26 @@ export const ACTIVITY_TONES: Record<string, 'neutral' | 'positive' | 'warning' |
 };
 
 /** The card every tab renders its content into. */
-export function SectionCard({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+export function SectionCard({
+  title,
+  count,
+  action,
+  children,
+}: {
+  title: string;
+  count?: number;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-      <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          {title}
-          {count === undefined ? null : (
-            <span className="ml-2 font-normal text-zinc-500 dark:text-zinc-400">({formatNumber(count)})</span>
-          )}
-        </h2>
-      </div>
+    <RecordCard title={title} count={count} action={action}>
       {children}
-    </section>
+    </RecordCard>
   );
 }
 
 export function EmptyRow({ children }: { children: ReactNode }) {
-  return <p className="px-5 py-6 text-sm text-zinc-500 dark:text-zinc-400">{children}</p>;
+  return <p className="px-5 py-8 text-sm text-[#6b5f54]">{children}</p>;
 }
 
 /** Newer/Older pager shared by the paginated tabs (Updates, Comments). */
@@ -74,14 +76,16 @@ export function Pager({
   if (pageCount <= 1) return null;
 
   const linkClasses = (disabled: boolean) =>
-    disabled ? 'pointer-events-none text-zinc-400 dark:text-zinc-600' : 'text-zinc-700 underline dark:text-zinc-200';
+    `text-sm font-medium transition ${
+      disabled ? 'pointer-events-none text-[#c3b6a5]' : 'crm-record-link'
+    }`;
 
   return (
-    <div className="flex items-center justify-between border-t border-zinc-200 px-5 py-3 text-sm dark:border-zinc-800">
+    <div className="flex items-center justify-between border-t border-[#efe4d6] px-5 py-3 text-sm">
       <a href={hrefFor(Math.max(1, page - 1))} className={linkClasses(page <= 1)}>
         Newer
       </a>
-      <span className="text-zinc-600 dark:text-zinc-400">
+      <span className="text-[#7d6c58]">
         Page {page} of {pageCount}
       </span>
       <a href={hrefFor(Math.min(pageCount, page + 1))} className={linkClasses(page >= pageCount)}>

@@ -8,6 +8,7 @@ import {
   updateCustomerAction,
   type CustomerFormState,
 } from '@/lib/customer-actions';
+import { CustomerCheckField } from '@/components/customer-check-field';
 import { CustomFieldInputs } from '@/components/custom-fields/custom-field-inputs';
 import type { CustomFieldDefinition } from '@/lib/custom-fields';
 import type { LookupOption } from '@/lib/data/types';
@@ -191,7 +192,18 @@ export function CustomerForm({
       <section className="crm-panel rounded-xl border p-5">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Customer</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <Field name="name" label="Account name" values={values} state={state} maxLength={255} required />
+          {/* On a new account the name field carries the live duplicate check; editing
+              an existing one has nothing to compare against that it does not already know. */}
+          {mode === 'create' ? (
+            <CustomerCheckField
+              defaultValue={getValue('name', values, state)}
+              invalid={state.field === 'name'}
+              candidates={state.candidates}
+              confirmed={state.values?.confirmDuplicate === '1'}
+            />
+          ) : (
+            <Field name="name" label="Account name" values={values} state={state} maxLength={255} required />
+          )}
           <Field name="email" label="Email" values={values} state={state} type="email" maxLength={255} autoComplete="email" />
           <Field name="phone" label="Phone" values={values} state={state} type="tel" maxLength={50} autoComplete="tel" />
           <SelectField name="statusId" label="Status" values={values} state={state} options={statuses} emptyLabel="No status" />

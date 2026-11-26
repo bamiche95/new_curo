@@ -7,11 +7,13 @@ import { verifySession } from '@/lib/auth/dal';
  * Shell for every protected screen. `verifySession()` runs on each request, so
  * this layout (and everything nested inside it) is unreachable when signed out.
  *
- * The chrome itself — the collapsible sidebar, the top bar with its primary
- * navigation, and the scrolling content area — lives in the `AppShell` client
+ * The chrome itself — the full-height sidebar (brand, the workspace lists, the
+ * rest of the navigation and sign out) and the content column beside it with its
+ * top bar of search, mail alerts and avatar — lives in the `AppShell` client
  * component, because the sidebar's open/collapsed state is shared between the
- * toggle in the top bar and the panel. The shell is exactly one viewport tall and
- * never scrolls itself: the top bar is pinned, and only the content area scrolls.
+ * toggle in the sidebar's brand row and the panel. The shell is exactly one
+ * viewport tall and never scrolls itself: the top bar is pinned, and only the
+ * content area scrolls.
  * Pages that need their own panes (like the customer table with its views sidebar)
  * fill the area and scroll internally instead.
  */

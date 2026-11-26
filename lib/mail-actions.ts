@@ -826,6 +826,12 @@ export async function sendMailAction(
     );
   }
 
+  // Who the copy is filed under, when the window was opened from a record. Both fields are hidden
+  // inputs the composer writes, so they can only steer which tab the copy appears on — they cannot
+  // change who it was sent to, and a wrong one costs a misplaced row rather than a lost message.
+  const customerId = String(formData.get('customerId') ?? '').trim();
+  const contactId = String(formData.get('contactId') ?? '').trim();
+
   const result = await sendMail({
     mailboxId: screen.mailboxId,
     to,
@@ -837,6 +843,9 @@ export async function sendMailAction(
     inReplyTo: threading.inReplyTo,
     references: threading.references,
     attachments: files,
+    linkedBy: user.id,
+    customerId: customerId || null,
+    contactId: contactId || null,
   });
 
   if (!result.ok) return refuse(result.error);

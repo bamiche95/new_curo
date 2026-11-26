@@ -18,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PanelsTopLeft,
+  Search,
   Settings2,
   Trash2,
   UsersRound,
@@ -32,16 +33,16 @@ import { logoutAction } from '@/lib/auth/actions';
 type NavItem = { href: string; label: string; icon: LucideIcon };
 
 /**
- * The three lists opened most often stay on the top bar, so they are one click
- * away at every screen size.
+ * The three lists opened most often sit at the top of the sidebar, under their
+ * own heading, so the top bar can stay a quiet strip of search and controls.
  */
-const PRIMARY_LINKS: NavItem[] = [
+const WORKSPACE_LINKS: NavItem[] = [
   { href: '/customers', label: 'Customers', icon: UsersRound },
   { href: '/contacts', label: 'Contacts', icon: ContactRound },
   { href: '/quotes', label: 'Quotes', icon: FileText },
 ];
 
-/** Everything else lives in the collapsible sidebar. */
+/** Everything else in the sidebar's main group. */
 const SIDEBAR_LINKS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/mail', label: 'Mail', icon: Inbox },
@@ -84,28 +85,33 @@ function SidebarLink({
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       title={collapsed ? item.label : undefined}
-      className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition ${
+      className={`relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-[background-color,color,box-shadow] duration-150 ${
         collapsed ? 'md:justify-center md:px-2' : ''
-      } ${
-        active
-          ? 'bg-emerald-700 font-medium text-white dark:bg-emerald-800 dark:text-white'
-          : 'crm-nav-link font-medium'
-      }`}
+      } ${active ? 'crm-nav-active font-medium' : 'crm-nav-link font-medium'}`}
     >
-      <Icon aria-hidden="true" size={18} strokeWidth={1.9} className="shrink-0" />
+      <Icon aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
       <span className={`truncate ${collapsed ? 'md:hidden' : ''}`}>{item.label}</span>
+      {active ? (
+        <span
+          aria-hidden="true"
+          className={`absolute right-2 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-[color:var(--shell-accent)] ${
+            collapsed ? 'md:hidden' : ''
+          }`}
+        />
+      ) : null}
     </Link>
   );
 }
 
 /**
- * The chrome every protected screen renders inside: a collapsible sidebar that
- * carries the secondary navigation, a top bar with the three primary lists, the
- * signed-in user and sign out, and the scrolling content area.
+ * The chrome every protected screen renders inside: a full-height sidebar that
+ * carries the brand, the workspace lists (Customers, Contacts, Quotes), the rest
+ * of the navigation and sign out, plus the content column beside it with a quiet
+ * top bar of customer search, mail alerts and the signed-in user's avatar.
  *
  * It is one client component because the sidebar's state has to be shared between
- * the toggle in the top bar and the panel itself. `children` (the page) is passed
- * straight through, so it stays a Server Component.
+ * the toggle at the top of the sidebar and the panel itself. `children` (the page)
+ * is passed straight through, so it stays a Server Component.
  */
 export function AppShell({
   user,
@@ -116,8 +122,13 @@ export function AppShell({
   mustChangePassword: boolean;
   children: ReactNode;
 }) {
-  console.log('AppShell user:', user);
   const pathname = usePathname();
+  // The avatar's two letters and the label the screen reader reads for it.
+  const fullName = `${user.first_name} ${user.last_name}`.trim() || user.email;
+  const initials =
+    `${user.first_name.trim().charAt(0)}${user.last_name.trim().charAt(0)}`.toUpperCase() ||
+    user.email.charAt(0).toUpperCase() ||
+    '?';
   // Desktop only: fold the sidebar down to an icon rail.
   const [collapsed, setCollapsed] = useState(false);
   // Below `md` the sidebar is off-canvas; this lifts it over the page.
@@ -134,9 +145,154 @@ export function AppShell({
   }, [mobileOpen]);
 
   return (
-    <div className="crm-shell flex h-screen flex-col overflow-hidden bg-zinc-50 dark:bg-black">
-      <header className="crm-header sticky top-0 z-30 shrink-0 border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
+    <div className="crm-shell flex h-dvh overflow-hidden">
+      {mobileOpen ? (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-40 bg-black/30 backdrop-blur-sm md:hidden"
+        />
+      ) : null}
+
+      <aside
+        className={`crm-sidebar fixed inset-y-0 left-0 z-50 flex w-72 shrink-0 flex-col overflow-hidden border-r transition-[width,transform] duration-200 md:static md:z-auto md:translate-x-0 ${
+          collapsed ? 'md:w-[4.75rem]' : 'md:w-64'
+        } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      >
+        <div
+          className={`flex h-[4.5rem] shrink-0 items-center justify-between px-4 ${
+            collapsed ? 'md:justify-center md:px-2' : ''
+          }`}
+        >
+          <Link
+            href="/dashboard"
+            aria-label="Curo CRM — dashboard"
+            className="flex min-w-0 items-center gap-2.5"
+          >
+            <span className="crm-brand-mark grid size-9 shrink-0 place-items-center rounded-xl">
+              <PanelsTopLeft aria-hidden="true" size={18} strokeWidth={2.2} />
+            </span>
+            <span
+              className={`truncate text-lg font-semibold tracking-tight text-[color:var(--shell-ink)] ${
+                collapsed ? 'md:hidden' : ''
+              }`}
+            >
+              Curo
+            </span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation"
+            className="crm-nav-link ml-auto rounded-lg p-2 transition md:hidden"
+          >
+            <X aria-hidden="true" size={18} />
+          </button>
+
+          {!collapsed ? (
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              aria-label="Collapse navigation"
+              aria-expanded
+              className="crm-nav-link hidden rounded-lg p-1.5 transition md:inline-flex"
+            >
+              <PanelLeftClose aria-hidden="true" size={18} strokeWidth={1.75} />
+            </button>
+          ) : null}
+        </div>
+
+        <nav aria-label="Main navigation" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+          <p
+            className={`px-3 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.09em] text-[color:var(--shell-muted)] ${
+              collapsed ? 'md:hidden' : ''
+            }`}
+          >
+            Workspace
+          </p>
+          <div className="space-y-1">
+            {WORKSPACE_LINKS.map((link) => (
+              <SidebarLink
+                key={link.href}
+                item={link}
+                active={isCurrent(pathname, link.href)}
+                collapsed={collapsed}
+                onNavigate={() => setMobileOpen(false)}
+              />
+            ))}
+          </div>
+
+          <div className="mx-1 my-3 border-t border-[color:var(--shell-line)]" />
+
+          <div className="space-y-1">
+            {SIDEBAR_LINKS.map((link) => (
+              <SidebarLink
+                key={link.href}
+                item={link}
+                active={isCurrent(pathname, link.href)}
+                collapsed={collapsed}
+                onNavigate={() => setMobileOpen(false)}
+              />
+            ))}
+          </div>
+
+          {user.isAdmin ? (
+            <>
+              <div className="mx-1 my-3 border-t border-[color:var(--shell-line)]" />
+              <p
+                className={`px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-[color:var(--shell-muted)] ${
+                  collapsed ? 'md:hidden' : ''
+                }`}
+              >
+                Administration
+              </p>
+              <div className="space-y-1">
+                {ADMIN_LINKS.map((link) => (
+                  <SidebarLink
+                    key={link.href}
+                    item={link}
+                    active={isCurrent(pathname, link.href)}
+                    collapsed={collapsed}
+                    onNavigate={() => setMobileOpen(false)}
+                  />
+                ))}
+              </div>
+            </>
+          ) : null}
+        </nav>
+
+        <div className="shrink-0 border-t border-[color:var(--shell-line)] p-3">
+          {collapsed ? (
+            <button
+              type="button"
+              onClick={() => setCollapsed(false)}
+              aria-label="Expand navigation"
+              aria-expanded={false}
+              className="crm-nav-link mb-2 hidden w-full items-center justify-center rounded-xl p-2 transition md:flex"
+            >
+              <PanelLeftOpen aria-hidden="true" size={18} strokeWidth={1.75} />
+            </button>
+          ) : null}
+          <form action={logoutAction}>
+            <button
+              type="submit"
+              aria-label="Log out"
+              title={collapsed ? 'Log out' : undefined}
+              className={`crm-logout-button flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                collapsed ? 'md:justify-center md:px-2' : ''
+              }`}
+            >
+              <LogOut aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
+              <span className={`truncate ${collapsed ? 'md:hidden' : ''}`}>Log out</span>
+            </button>
+          </form>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="crm-header sticky top-0 z-30 flex h-[4.5rem] shrink-0 items-center gap-2 border-b px-4 sm:px-6">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -147,137 +303,57 @@ export function AppShell({
             <Menu aria-hidden="true" size={20} />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setCollapsed((value) => !value)}
-            aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            aria-expanded={!collapsed}
-            className="crm-nav-link hidden rounded-lg p-2 transition md:inline-flex"
-          >
-            {collapsed ? <PanelLeftOpen aria-hidden="true" size={18} /> : <PanelLeftClose aria-hidden="true" size={18} />}
-          </button>
-
-          <Link
-            href="/dashboard"
-            className="flex shrink-0 items-center gap-2.5 text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-50"
-          >
-            <span className="crm-brand-mark grid size-9 place-items-center rounded-xl">
-              <PanelsTopLeft aria-hidden="true" size={18} strokeWidth={2.2} />
-            </span>
-            <span className="hidden sm:inline">
-              Curo <span className="text-emerald-700 dark:text-emerald-300">CRM</span>
-            </span>
-          </Link>
-
-          <nav aria-label="Primary navigation" className="flex min-w-0 items-center gap-1 overflow-x-auto">
-            {PRIMARY_LINKS.map((link) => {
-              const active = isCurrent(pathname, link.href);
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  aria-current={active ? 'page' : undefined}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                    active ? 'bg-emerald-700 text-white dark:bg-emerald-800 dark:text-white' : 'crm-nav-link'
-                  }`}
-                >
-                  <link.icon aria-hidden="true" size={16} strokeWidth={1.9} />
-                  {link.label}
-                </Link>
-              );
-            })}
-          </nav>
-
-          <div className="ml-auto flex shrink-0 items-center justify-end gap-3">
-            <MailAlerts />
-            <div className="hidden text-right text-xs leading-tight sm:block">
-              <p className="font-medium text-zinc-900 dark:text-zinc-100">{user.first_name} {user.last_name}</p>
-              <p className="text-zinc-500 dark:text-zinc-400">{user.email}</p>
-            </div>
-            <form action={logoutAction}>
-              <button
-                type="submit"
-                className="crm-secondary-button inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition"
-              >
-                <LogOut aria-hidden="true" size={15} />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            </form>
-          </div>
-        </div>
-      </header>
-
-      {mustChangePassword ? (
-        <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          Your password was set by an administrator.{' '}
-          <Link href="/account/password" className="font-medium underline">
-            Choose your own password
-          </Link>
-          .
-        </div>
-      ) : null}
-
-      <div className="flex min-h-0 flex-1">
-        {mobileOpen ? (
-          <button
-            type="button"
-            aria-label="Close navigation"
-            onClick={() => setMobileOpen(false)}
-            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm md:hidden"
-          />
-        ) : null}
-
-        <aside
-          className={`crm-sidebar fixed inset-y-0 left-0 z-50 flex w-72 shrink-0 flex-col overflow-hidden border-r border-zinc-200 transition-[width,transform] duration-200 md:static md:z-auto md:translate-x-0 dark:border-zinc-800 ${
-            collapsed ? 'md:w-[4.25rem]' : 'md:w-60'
-          } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
-        >
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 px-3 md:hidden dark:border-zinc-800">
-            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Menu</span>
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              aria-label="Close navigation"
-              className="crm-nav-link rounded-lg p-2 transition"
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2.5 md:flex-none">
+            <form
+              action="/customers"
+              role="search"
+              className="crm-search-field hidden w-full max-w-md items-center gap-2 rounded-full px-4 py-2.5 sm:flex md:w-80"
             >
-              <X aria-hidden="true" size={18} />
-            </button>
-          </div>
-
-          <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
-            {SIDEBAR_LINKS.map((link) => (
-              <SidebarLink
-                key={link.href}
-                item={link}
-                active={isCurrent(pathname, link.href)}
-                collapsed={collapsed}
-                onNavigate={() => setMobileOpen(false)}
+              <Search
+                aria-hidden="true"
+                size={16}
+                className="shrink-0 text-[color:var(--shell-muted)]"
               />
-            ))}
+              <input
+                type="search"
+                name="f.name"
+                placeholder="Search customers…"
+                aria-label="Search customers by account name"
+                className="min-w-0 flex-1 bg-transparent text-sm text-[color:var(--shell-ink)] outline-none placeholder:text-[color:var(--shell-muted)]"
+              />
+            </form>
 
-            {user.isAdmin ? (
-              <>
-                <div className="my-2 border-t border-zinc-200 dark:border-zinc-800" />
-                <p
-                  className={`px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 ${
-                    collapsed ? 'md:hidden' : ''
-                  }`}
-                >
-                  Administration
-                </p>
-                {ADMIN_LINKS.map((link) => (
-                  <SidebarLink
-                    key={link.href}
-                    item={link}
-                    active={isCurrent(pathname, link.href)}
-                    collapsed={collapsed}
-                    onNavigate={() => setMobileOpen(false)}
-                  />
-                ))}
-              </>
-            ) : null}
-          </nav>
-        </aside>
+            <Link
+              href="/customers"
+              aria-label="Search customers"
+              title="Search customers"
+              className="crm-icon-button grid size-10 shrink-0 place-items-center rounded-full transition sm:hidden"
+            >
+              <Search aria-hidden="true" size={17} />
+            </Link>
+
+            <MailAlerts />
+
+            <Link
+              href="/account/password"
+              aria-label={`${fullName} — account settings`}
+              title={`${fullName}${user.email ? ` · ${user.email}` : ''}`}
+              className="crm-avatar grid size-10 shrink-0 place-items-center rounded-full text-xs font-semibold transition"
+            >
+              {initials}
+            </Link>
+          </div>
+        </header>
+
+        {mustChangePassword ? (
+          <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-800">
+            Your password was set by an administrator.{' '}
+            <Link href="/account/password" className="font-medium underline">
+              Choose your own password
+            </Link>
+            .
+          </div>
+        ) : null}
 
         <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>

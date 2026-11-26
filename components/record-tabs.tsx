@@ -16,10 +16,14 @@ export function recordTabKey<T extends string>(
 }
 
 /**
- * The horizontal tab strip every record page uses — a customer's seven tabs, a quote's
+ * The horizontal tab strip every record page uses — a customer's nine tabs, a quote's
  * two. Tabs are links carrying `?tab=…`, so each one is a shareable deep link and the
  * browser's back button works; the URL stays the single source of truth, exactly as it is
  * for the data tables.
+ *
+ * The strip is a cream track with the current tab raised out of it as a pill (the styles
+ * live beside the rest of the record rules in `globals.css`), which keeps a customer's
+ * nine tabs readable without an underline fighting the card's border.
  *
  * `hrefFor` is what makes this shared rather than copied: every record knows how to spell
  * its own URLs, and nothing here has to.
@@ -41,7 +45,7 @@ export function RecordTabs<T extends string>({
   return (
     <nav
       aria-label={ariaLabel}
-      className="flex gap-1 overflow-x-auto border-b border-zinc-200 px-2 dark:border-zinc-800"
+      className="crm-tab-track crm-no-scrollbar flex gap-1 overflow-x-auto rounded-full border p-1.5"
     >
       {tabs.map((tab) => {
         const isActive = tab.key === active;
@@ -52,15 +56,13 @@ export function RecordTabs<T extends string>({
             key={tab.key}
             href={hrefFor(tab.key)}
             aria-current={isActive ? 'page' : undefined}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm transition ${
-              isActive
-                ? 'border-zinc-900 font-medium text-zinc-900 dark:border-zinc-100 dark:text-zinc-50'
-                : 'border-transparent text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-50'
-            }`}
+            className="crm-tab shrink-0 rounded-full px-3.5 py-2 text-sm whitespace-nowrap transition"
           >
             {tab.label}
             {count === undefined || count === 0 ? null : (
-              <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-400">{formatNumber(count)}</span>
+              <span className="crm-tab-count ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums">
+                {formatNumber(count)}
+              </span>
             )}
           </Link>
         );

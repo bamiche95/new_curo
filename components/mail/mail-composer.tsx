@@ -33,6 +33,8 @@ export async function MailComposer({
   folderPath,
   page,
   search,
+  customerId,
+  contactId,
 }: {
   mode: ComposeMode;
   mailbox: { id: string; email: string };
@@ -45,6 +47,13 @@ export async function MailComposer({
   folderPath: string;
   page: number;
   search: string;
+  /**
+   * The record the window was opened from (`?customer=`/`?contact=`), which is who the copy of
+   * what is sent is filed under. Null on a window opened from the mail screen itself, where the
+   * recipients' addresses are the only clue and the send path works it out alone.
+   */
+  customerId?: string | null;
+  contactId?: string | null;
 }) {
   const source = message
     ? composeSourceOf(message, body?.ok ? body.body : null)
@@ -108,6 +117,8 @@ export async function MailComposer({
       html={defaults.html}
       showCcBcc={defaults.showCcBcc}
       originalFiles={originalFiles}
+      customerId={customerId ?? null}
+      contactId={contactId ?? null}
     />
   );
 }

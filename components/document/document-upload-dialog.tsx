@@ -29,7 +29,7 @@ export function DocumentUploadDialog({ customerId }: { customerId: string }) {
       <button
         type="button"
         onClick={open}
-        className="crm-primary-button inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+        className="crm-record-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition"
       >
         <Plus aria-hidden="true" size={14} strokeWidth={2.2} />
         Add document

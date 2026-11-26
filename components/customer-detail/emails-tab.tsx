@@ -25,8 +25,8 @@ export function EmailsTab({
 }) {
   return (
     <SectionCard title="Emails" count={emails.total}>
-      <div className="border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+      <div className="border-b border-[#efe4d6] px-5 py-3">
+        <p className="text-xs text-[#7d6c58]">
           Mail exchanged with this customer, mirrored from the mailboxes this CRM syncs. A quote
           emailed from its record is filed here straight away.
         </p>

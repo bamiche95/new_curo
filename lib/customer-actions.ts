@@ -4,7 +4,9 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import type { CellUpdateResult, CustomerColumnKey } from '@/lib/customer-query';
+import type { DuplicateMatch } from '@/lib/customer-duplicates';
 import { readCustomFieldFormValues } from '@/lib/custom-fields';
+import { findDuplicateCandidates } from '@/lib/data/customer-duplicates';
 import {
   addCustomerComment,
   archiveCustomers,
@@ -109,6 +111,11 @@ export type CustomerFormState = {
   success?: string;
   /** Echoed back so a rejected submit never loses what was typed. */
   values?: Record<string, string>;
+  /**
+   * The Tier A customers that blocked the last create. Sent back so the blocked form
+   * re-renders with the same warning (and the confirmation tick) without asking again.
+   */
+  candidates?: DuplicateMatch[];
 };
 
 /** The form's field names, in the order the form renders them. */
@@ -126,6 +133,8 @@ const CUSTOMER_FORM_FIELDS = [
   'county',
   'postcode',
   'country',
+  // The duplicate guard's tick. Read through `values` so a rejected submit can keep it.
+  'confirmDuplicate',
 ] as const;
 
 async function readCustomerForm(
@@ -162,6 +171,8 @@ async function readCustomerForm(
       county: values.county,
       postcode: values.postcode,
       country: values.country,
+      // Only the exact value the tick submits counts as confirmation.
+      confirmDuplicate: values.confirmDuplicate === '1',
       customValues,
     },
   };
@@ -178,7 +189,9 @@ export async function createCustomerAction(
   const { values, input } = await readCustomerForm(formData);
   const result = await createCustomer(input);
 
-  if (!result.ok) return { error: result.error, field: result.field, values };
+  if (!result.ok) {
+    return { error: result.error, field: result.field, values, candidates: result.candidates };
+  }
 
   await syncCrmCustomerToTransport(result.id).catch((error) => {
     console.error('[customer-actions] transport sync after create failed', error);
@@ -189,6 +202,39 @@ export async function createCustomerAction(
 
   // `redirect` throws a control-flow exception, so it stays outside any try/catch.
   redirect(`/customers/${result.id}`);
+}
+
+/** How many existing accounts the live check offers while a new one is being typed. */
+const LIVE_CHECK_LIMIT = 6;
+
+/**
+ * The create form's live duplicate check.
+ *
+ * Called on a debounce as the name, email, phone or postcode changes, and answered with
+ * the same rule the submit guard uses — so what the form shows and what the server
+ * enforces cannot drift. The session and the customer scope are re-checked in the data
+ * layer, which is why this action only has to coerce its argument.
+ */
+export async function findCustomerDuplicatesAction(input: {
+  name?: string;
+  email?: string;
+  phone?: string;
+  postcode?: string;
+}): Promise<DuplicateMatch[]> {
+  // Server Actions are reachable by direct POST, so treat the argument as untrusted.
+  const text = (value: unknown, maxLength: number): string =>
+    typeof value === 'string' ? value.slice(0, maxLength).trim() : '';
+
+  const data = input ?? {};
+  const name = text(data.name, 255);
+  const email = text(data.email, 255);
+  const phone = text(data.phone, 50);
+  const postcode = text(data.postcode, 20);
+
+  // One character is not a name; the email and phone alone can still be worth checking.
+  if (name === '' && email === '' && phone === '') return [];
+
+  return findDuplicateCandidates({ name, email, phone, postcode }, LIVE_CHECK_LIMIT);
 }
 
 /** Saves the whole customer record (and its primary address) in one go. */

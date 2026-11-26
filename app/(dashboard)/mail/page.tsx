@@ -32,6 +32,21 @@ function single(params: RawParams, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** A record id, as the ids in this application are written — anything else is not one. */
+const RECORD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `?customer=`/`?contact=`, when they name a row.
+ *
+ * They decide nothing on this page except which hidden inputs the compose window carries, so a
+ * value that is not an id is simply dropped: the window still opens, and the send path falls back
+ * to working the customer out from the recipients.
+ */
+function recordId(params: RawParams, key: string): string | null {
+  const id = single(params, key).trim();
+  return RECORD_ID.test(id) ? id : null;
+}
+
 /**
  * The sentences the two actions redirect back with.
  *
@@ -198,8 +213,14 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
 
   // The compose window, when one is open. `?compose=reply&message=<id>` means "answer that one";
   // a mode with no message (or one that has gone) is a blank window, never an error.
+  //
+  // `?customer=`/`?contact=` name the record the window was opened from. They are read only for the
+  // window: they choose nothing about the page, they are never put on a link the page draws, and
+  // the one thing they reach is the pair of hidden inputs the send action files the copy under.
   const requestedCompose = single(params, 'compose');
   const compose = isComposeMode(requestedCompose) ? requestedCompose : null;
+  const composeCustomer = compose ? recordId(params, 'customer') : null;
+  const composeContact = composeCustomer ? recordId(params, 'contact') : null;
 
   /**
    * Opening a message marks it read — the one write this page makes on its own.
@@ -361,6 +382,8 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
             folderPath={folder?.path ?? ''}
             page={messages?.page ?? 1}
             search={search}
+            customerId={composeCustomer}
+            contactId={composeContact}
           />
         ) : message && body ? (
           <MailReader

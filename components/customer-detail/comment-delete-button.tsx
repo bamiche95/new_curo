@@ -36,7 +36,7 @@ export function CommentDeleteButton({ commentId }: { commentId: string }) {
         type="button"
         disabled={pending}
         onClick={remove}
-        className="text-zinc-500 underline-offset-2 transition hover:text-red-600 hover:underline disabled:opacity-40 dark:text-zinc-400 dark:hover:text-red-400"
+        className="text-[#7d6c58] underline-offset-2 transition hover:text-[#9c3d32] hover:underline disabled:opacity-40"
       >
         {pending ? 'Deleting…' : 'Delete'}
       </button>
