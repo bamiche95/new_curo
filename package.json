@@ -22,6 +22,7 @@
     "db:migrate-visibility": "node scripts/migrate-customer-visibility.mjs",
     "db:migrate-campaigns": "node scripts/migrate-email-campaigns.mjs",
     "db:migrate-campaign-stats": "node scripts/migrate-campaign-stats-sync.mjs",
+    "db:migrate-campaign-templates": "node scripts/migrate-email-campaign-templates.mjs",
     "db:migrate-webhook-id": "node scripts/migrate-email-webhook-id.mjs",
     "db:migrate-exchange": "node scripts/migrate-exchange-mailboxes.mjs",
     "db:migrate-mail": "node scripts/migrate-mail-sync.mjs",

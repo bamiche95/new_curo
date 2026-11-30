@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { CampaignForm } from '@/components/campaign-form';
 import { verifyAdminPage } from '@/lib/auth/dal';
 import { isEditableCampaignStatus } from '@/lib/campaign-status';
+import { listCampaignTemplates } from '@/lib/data/campaign-templates';
 import { getCampaign } from '@/lib/data/campaigns';
 
 export const metadata: Metadata = {
@@ -29,6 +30,8 @@ export default async function EditCampaignPage({
 
   const campaign = await getCampaign(id);
   if (!campaign) notFound();
+
+  const templates = await listCampaignTemplates();
 
   if (!isEditableCampaignStatus(campaign.status)) {
     return (
@@ -86,6 +89,7 @@ export default async function EditCampaignPage({
               rows: 0,
             }
           }
+          templates={templates}
         />
       </section>
     </div>

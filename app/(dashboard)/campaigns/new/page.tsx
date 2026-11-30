@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Pill } from '@/components/badges';
 import { CampaignForm } from '@/components/campaign-form';
 import { verifyAdminPage } from '@/lib/auth/dal';
+import { listCampaignTemplates } from '@/lib/data/campaign-templates';
 import { previewCampaignAudience } from '@/lib/data/campaigns';
 import { loadEmailProviderSettings } from '@/lib/data/email-settings';
 import { getReportCustomFields } from '@/lib/data/reports';
@@ -43,6 +44,7 @@ export default async function NewCampaignPage({
     consentPolicy: settings.consentPolicy,
     sampleSize: 8,
   });
+  const templates = await listCampaignTemplates();
 
   const reportName = describeReport(state);
   const query = toSearchParams(state).toString();
@@ -144,6 +146,7 @@ export default async function NewCampaignPage({
               textBody: '',
             }}
             report={{ query, name: reportName, base: state.base, rows: preview.total }}
+            templates={templates}
           />
         </section>
       ) : null}

@@ -957,6 +957,26 @@ behind all four** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
   the script, send a body (`-d ''`): a POST with no `Content-Length` is answered **411** by IIS before the
   app ever sees it, while the script's `fetch` sets the header itself and the loopback address has no IIS
   in front of it at all.
+- **A template is the words, with no audience attached.** `/campaigns/templates` keeps reusable
+  subject, preheader, body and plain text in `email_campaign_templates` (`npm run
+  db:migrate-campaign-templates`), deliberately **not** a campaign row with an empty report: the
+  campaign list, the send steps and the webhook all read every row of `email_campaigns` as a mailing
+  that is going somewhere, so a template lives in its own table and cannot be sent by accident. The
+  composer lists them as an optional starting point; picking one **copies** subject, preheader, body
+  and plain text over what is in those fields (the campaign name is left alone), which is the whole
+  reason a campaign keeps the words it actually left with — revising or deleting a template never
+  rewrites a mail that has already gone out, and no campaign row holds a template id. **Save as
+  template**, above the composer's buttons, is the same idea in reverse: it seeds a template from the
+  body on screen and writes the template alone, leaving the campaign being composed unsaved. Templates
+  are shared, not personal — every signed-in user reads them, because everyone who writes a campaign
+  picks from them, while only an administrator may add, edit or remove one (`requireAuthor` in
+  `lib/data/campaign-templates.ts`, re-checked there rather than trusted from the hidden buttons,
+  since a Server Action is a public endpoint). A name is unique and compared case-insensitively —
+  "Spring offer" and "spring offer" are one name — because the picker identifies a template by it, and
+  a clash comes back as a form error on the name field rather than a crash. The limits are the
+  campaign's own (150-character name, 200-character subject and preheader, a 300 kB body), so the two
+  forms cannot disagree, and the send still adds the letterhead's footer and the unsubscribe link, so
+  neither belongs in a template.
 - **Every campaign is sent on the company's letterhead.** `lib/email/render.ts` wraps whatever the author
   wrote in the envelope a business letter needs — the logo, the company's two greens as a rule across the
   top of the card, and under the body the registered name, the address it trades from, the telephone
@@ -1438,6 +1458,7 @@ does to the folder.
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-custom-fields` | Idempotently create the administrator-defined field tables — `custom_fields`, `custom_field_options`, `custom_field_values` (reads `scripts/sql/017_custom_fields.sql`). Touches no existing row, so it is safe on a live database |
 | `npm run db:migrate-customer-duplicates` | Idempotently add the two indexes the duplicate lookup reads — `customers.name` (deliberately **not** unique: the Vtiger import has real same-name accounts at different postcodes) and `customers.email` (reads `scripts/sql/022_customer_duplicate_index.sql`). No row is rewritten |
+| `npm run db:migrate-campaign-templates` | Idempotently create `email_campaign_templates` — the reusable campaign subject, preheader, body and plain text, with no audience, no status and no report behind them (reads `scripts/sql/023_email_campaign_templates.sql`). Touches no existing row, and because a campaign stores its own copy of the words the table can be emptied without changing a single mailing. **Run it before deploying the code**: the composer and the templates screen select from it on render |
 | `npm run db:check-duplicates` | Print the suspected duplicate groups from the database with the same rules the screen and the form use: tier counts, then Tier A (`--all` for every tier, `--tier=B\|C\|D\|E`, `--json`). Exits 1 while any Tier A group exists, because that is what the create form blocks on — see [Duplicate customers](#duplicate-customers) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
@@ -1604,7 +1625,7 @@ not stick — browse `https://crm.recman.com`.
 
 ### 5. Database
 
-Run the migrations in `scripts/sql/` order — `001` … `021` — against the deployed database. All of
+Run the migrations in `scripts/sql/` order — `001` … `023` — against the deployed database. All of
 them are idempotent. `db:migrate-visibility`, `db:migrate-mail-trash`, `db:migrate-user-job-title`,
 `db:migrate-user-names` and `db:migrate-mail-addresses` **must** run before the new code, because
 sign-in selects the columns they add and a customer or contact save writes the last one:
@@ -1613,8 +1634,9 @@ sign-in selects the columns they add and a customer or contact save writes the l
 foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:migrate-catalogue',
                'db:migrate-quote-builder','db:migrate-quote-deletion','db:migrate-reports',
                'db:migrate-transport-bridge','db:migrate-visibility','db:migrate-campaigns',
-               'db:migrate-campaign-stats','db:migrate-exchange','db:migrate-webhook-id',
-               'db:migrate-documents',
+               'db:migrate-campaign-stats','db:migrate-campaign-templates',
+               'db:migrate-exchange','db:migrate-webhook-id',
+               'db:migrate-documents','db:migrate-customer-duplicates',
                'db:migrate-mail','db:migrate-mail-trash','db:migrate-mail-push',
                'db:migrate-mail-signature','db:migrate-mail-addresses','db:migrate-user-job-title',
                'db:migrate-user-names') {
@@ -1633,6 +1655,12 @@ rule existed: run `npm run mail:backfill-links` once after it (it only touches r
 so it is safe to repeat) and then `npm run mail:check-linking`, which proves the whole rule on this
 database — three steps of address matching, an address edit closing the old row and opening the new
 one, and the send path's own decisions — inside a transaction it rolls back.
+
+`db:migrate-campaign-templates` creates `email_campaign_templates`, which New campaign, Edit campaign and
+`/campaigns/templates` all select from while rendering, so those three pages fail on a missing table until
+it has run. Nothing references a template from a campaign: a campaign stores its own copy of the subject,
+preheader and body, so the table can be emptied, or a template edited, without changing a single mail that
+has been composed or sent.
 
 The mail mirror is not created by a migration: `exchange_mailboxes` rows carry the sealed IMAP
 password and the `sync_enabled = 1` / `is_active = 1` pair the listener and the schedule both filter on. A
