@@ -957,6 +957,24 @@ behind all four** (`syncMailbox()` in `lib/exchange/mail-sync-runner.ts`):
   the script, send a body (`-d ''`): a POST with no `Content-Length` is answered **411** by IIS before the
   app ever sees it, while the script's `fetch` sets the header itself and the loopback address has no IIS
   in front of it at all.
+- **Every campaign is sent on the company's letterhead.** `lib/email/render.ts` wraps whatever the author
+  wrote in the envelope a business letter needs — the logo, the company's two greens as a rule across the
+  top of the card, and under the body the registered name, the address it trades from, the telephone
+  number, the website and the company and VAT numbers. `lib/email/brand.ts` holds those facts, so the
+  letterhead and the footer cannot disagree with each other; the composer previews with the same code the
+  send pipeline uses, so what an author sees is what a recipient gets. The logo is **embedded** as a base64
+  data URI (`lib/email/brand-logo.ts`, generated from `public/logo.png` by `npm run email:embed-logo`)
+  rather than linked: `crm.recman.com` does not resolve outside the office, so a URL would be a broken
+  image in every inbox — the mailbox signature has carried its logo the same way since it was written.
+  That file is the horizontal 1024 × 305 lock-up supplied for the letterhead; the print view keeps the
+  stacked `public/quote/logo.png` it was extracted with. The script crops the transparent margin the
+  artwork sits in (1009 × 201 of ink at offset 7, 52), draws the mark at twice the size the `<img>`
+  prints — a 400 × 80 bitmap for a 200 × 40 mark, so a retina screen has pixels to spend — and
+  quantises it to 256 colours, which on a two-green logo is invisible (mean error a tenth of a colour
+  level, worst channel 4) and lands the picture at 19.5 KB of base64 instead of 37. That size is the
+  point: the bytes ride in every campaign's `htmlContent`, and Gmail clips a message whose HTML passes
+  about 102 KB. To change the logo: replace that PNG, run the script, commit the regenerated module —
+  the ink is measured from the file's alpha channel, so nothing has to be measured by hand.
 - **The unsubscribe link is Brevo's, not ours.** Every campaign footer carries Brevo's
   `{{ unsubscribe }}` merge tag (`lib/email/render.ts`) rather than a URL this app builds: Brevo
   substitutes it per recipient, hosts the page itself, and records the click against the contact —
@@ -1416,6 +1434,7 @@ does to the folder.
 | `npm run mail:listen` | Keep the mirror current *while mail arrives*: one IMAP `IDLE` session per mailbox, a run on every `exists` / `expunge` (INBOX + Sent Items, reconciled, after `--debounce` seconds), and a full sweep of every folder every `--interval` (default 300 s). `--once` sweeps each mailbox once and exits; `--mailbox`, `--max-runs`, `--stagger` and `--verbose` are covered in [The listener](#the-listener-npm-run-maillisten) |
 | `npm run email:reconcile` | Pull campaign statistics from Brevo, once, by hand: `GET /emailCampaigns/{id}` for the report, then Brevo's recipient export for the per-recipient detail, folded in through the same code the webhook runs (so an unsubscribe written from the export lands in `email_marketing_subscriptions`). `--days <n>` widens the window it walks (default 30, at most 365 — that window is what bounds consent as well as numbers) and `--limit <n>` caps how many campaigns it takes |
 | `npm run email:check-footer` | Ask Brevo whether a sent campaign's unsubscribe link works: decrypts the stored key with `EMAIL_SECRET_KEY`, reads the newest sent campaign (or `--id <n>`, and `--limit <n>` when no id is given) and prints every `unsubscribe` href in its stored `htmlContent` with a verdict — ✅ Brevo's own domain (the `{{ unsubscribe }}` merge tag resolved), ⚠️ some other host, ❌ the literal tag or this app's own `/unsubscribe` route on a host the internet cannot reach (a build older than the merge-tag change). Also prints the campaign's `header` / `footer` settings and the links Brevo tracked. Two GETs and one SELECT: read-only, exits non-zero when the link is broken |
+| `npm run email:embed-logo` | Regenerate `lib/email/brand-logo.ts` from `public/logo.png`: the campaign letterhead's logo as a base64 data URI. The script crops the transparent margin off the master, draws the mark at twice the size the `<img>` prints (a 400 × 80 bitmap for a 200 × 40 mark) and quantises it to 256 colours, which lands it at 19.5 KB of base64 rather than 37. Run it — and commit the result — whenever that PNG changes. It has to be embedded rather than linked, because `crm.recman.com` does not resolve outside the office network, so a URL would be a broken image in every recipient's inbox |
 | `npm run db:migrate-reports` | Idempotently create `user_saved_reports` — the per-user saved reports the report builder keeps (reads `scripts/sql/007_saved_reports.sql`) |
 | `npm run db:migrate-custom-fields` | Idempotently create the administrator-defined field tables — `custom_fields`, `custom_field_options`, `custom_field_values` (reads `scripts/sql/017_custom_fields.sql`). Touches no existing row, so it is safe on a live database |
 | `npm run db:migrate-customer-duplicates` | Idempotently add the two indexes the duplicate lookup reads — `customers.name` (deliberately **not** unique: the Vtiger import has real same-name accounts at different postcodes) and `customers.email` (reads `scripts/sql/022_customer_duplicate_index.sql`). No row is rewritten |

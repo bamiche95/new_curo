@@ -1,9 +1,14 @@
 /**
  * The envelope a campaign's HTML is sent inside.
  *
- * The editor writes the middle of the email; this module wraps it in the two things
- * every marketing message needs and no author should have to remember:
+ * The editor writes the middle of the email; this module wraps it in the things every
+ * marketing message needs and no author should have to remember:
  *
+ * - a **letterhead** — the company's logo, its two greens as a rule across the top of the
+ *   card, and under the body the details a business letter ends with: the registered name,
+ *   the address it trades from, the telephone number, the website, and the company and VAT
+ *   numbers. Nothing here is per-author, and an author who had to paste it into every mail
+ *   would get it wrong once and then keep it wrong;
  * - a **preheader** — the snippet a mail client shows next to the subject, hidden in
  *   the body itself;
  * - an **unsubscribe link** — which is not optional: it is what keeps a list compliant.
@@ -16,10 +21,36 @@
  *   page with a plain address in the query, or no link at all when the caller reports
  *   that page is not reachable from outside (`testUnsubscribeUrl: null`).
  *
+ * The logo is **embedded**, not linked (`lib/email/brand-logo.ts`, a base64 data URI
+ * generated from `public/logo.png` by `npm run email:embed-logo`). A URL would be
+ * a broken image in every inbox: `crm.recman.com` does not resolve outside the office
+ * network — the same fact that makes the unsubscribe link Brevo's — and a campaign has to
+ * look right on the recipient's machine, not on ours. The mailbox signature already
+ * carries its logo the same way, so this is the established trick rather than a new one.
+ * `lib/email/brand.ts` holds the facts the letterhead prints; this module only lays them
+ * out.
+ *
  * Deliberately free of `server-only` and database imports: it is a pure string
  * transform, used by the composer's preview and by the send pipeline alike, so what
  * the editor previews is what is sent.
  */
+import {
+  BRAND_ADDRESS,
+  BRAND_COMPANY_NUMBER,
+  BRAND_GREEN,
+  BRAND_GREEN_DARK,
+  BRAND_LEGAL_NAME,
+  BRAND_LIME,
+  BRAND_LOGO_DATA_URI,
+  BRAND_LOGO_HEIGHT,
+  BRAND_LOGO_WIDTH,
+  BRAND_NAME,
+  BRAND_PHONE,
+  BRAND_PHONE_LINK,
+  BRAND_VAT_NUMBER,
+  BRAND_WEBSITE,
+  BRAND_WEBSITE_LABEL,
+} from '@/lib/email/brand';
 
 const FOOTER_NOTE =
   'You are receiving this because you are a customer of ours. Unsubscribing stops all marketing email; quotes and order updates are unaffected.';
@@ -33,6 +64,46 @@ const FOOTER_NOTE =
  * when the CRM's own webhook endpoint cannot be reached.
  */
 const BREVO_UNSUBSCRIBE_TAG = '{{ unsubscribe }}';
+
+/**
+ * The logo, as the letterhead draws it — and it *links* to the company site, because a
+ * recipient who wants the company rather than this mail should not have to hunt for the
+ * address in the footer.
+ *
+ * `width`/`height` are the size the mark prints, not the size of the picture behind it — the
+ * bitmap in `brand-logo.ts` is twice that, so a retina screen has pixels to spend and the edges
+ * stay clean. `display:block` kills the gap a mail client otherwise leaves under an inline
+ * image, which shows up as a sliver of background between the bar and the letterhead.
+ */
+const BRAND_LOGO_HTML = `<a href="${BRAND_WEBSITE}" style="display:inline-block;text-decoration:none;"><img src="${BRAND_LOGO_DATA_URI}" alt="${BRAND_NAME}" width="${BRAND_LOGO_WIDTH}" height="${BRAND_LOGO_HEIGHT}" style="display:block;width:${BRAND_LOGO_WIDTH}px;height:${BRAND_LOGO_HEIGHT}px;border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic;"></a>`;
+
+/**
+ * The rule across the top of the card: the logo's two greens, half each.
+ *
+ * Two cells rather than a CSS gradient, because Outlook draws no gradient and would drop
+ * the rule altogether; a `border-radius` on the outer two corners keeps it inside the
+ * card's rounded top, where the clients that support the radius will show it.
+ */
+const BRAND_BAR = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+              <tr>
+                <td width="50%" style="height:5px;line-height:5px;font-size:0;background:${BRAND_GREEN};border-radius:8px 0 0 0;">&nbsp;</td>
+                <td width="50%" style="height:5px;line-height:5px;font-size:0;background:${BRAND_LIME};border-radius:0 8px 0 0;">&nbsp;</td>
+              </tr>
+            </table>`;
+
+/**
+ * What a business letter ends with: who the company is, where it is, how to reach it, and
+ * the registration numbers a United Kingdom limited company prints in its small print.
+ *
+ * The address block is the mailbox signature's, so a campaign and a person's own mail give
+ * the same details; the telephone number is dialable (`tel:`) as well as readable.
+ */
+const BRAND_FOOTER_DETAILS = `<p style="margin:0 0 2px 0;font-size:13px;font-weight:bold;color:${BRAND_GREEN_DARK};">${BRAND_LEGAL_NAME}</p>
+            <p style="margin:0;">${BRAND_ADDRESS}</p>
+            <p style="margin:0;"><a href="${BRAND_PHONE_LINK}" style="color:${BRAND_GREEN_DARK};text-decoration:none;">${BRAND_PHONE}</a> &nbsp;&middot;&nbsp; <a href="${BRAND_WEBSITE}" style="color:${BRAND_GREEN_DARK};text-decoration:none;">${BRAND_WEBSITE_LABEL}</a></p>`;
+
+/** The small print: the registered company and the numbers filed against it. */
+const BRAND_SMALL_PRINT = `${BRAND_LEGAL_NAME} &middot; Company no. ${BRAND_COMPANY_NUMBER} &middot; VAT no. ${BRAND_VAT_NUMBER}`;
 
 /** Escapes the few characters that would let body text break out of an attribute. */
 export function escapeHtml(value: string): string {
@@ -100,7 +171,7 @@ export function renderCampaignHtml(input: RenderCampaignInput): string {
   // A test with nowhere to point says so instead of linking: "no link" is a true
   // statement about a test message, a dead link is not.
   const footerLink = unsubscribe
-    ? `<a href="${escapeHtml(unsubscribe)}" style="color:#71717a;text-decoration:underline;">Unsubscribe</a>`
+    ? `<a href="${escapeHtml(unsubscribe)}" style="color:${BRAND_GREEN_DARK};text-decoration:underline;">Unsubscribe</a>`
     : 'Unsubscribe links appear in real campaigns; this is a test message.';
 
   return `<!DOCTYPE html>
@@ -121,16 +192,28 @@ ${
     <td align="center">
       <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:100%;background:#ffffff;border-radius:8px;">
         <tr>
-          <td style="padding:32px 32px 8px 32px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:24px;color:#18181b;">
+          <td style="padding:0;font-size:0;line-height:0;">
+            ${BRAND_BAR}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:26px 32px 20px 32px;">
+            ${BRAND_LOGO_HTML}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:0 32px 32px 32px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:24px;color:#18181b;">
 ${input.bodyHtml}
           </td>
         </tr>
         <tr>
-          <td style="padding:16px 32px 32px 32px;border-top:1px solid #e4e4e7;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#71717a;">
-            <p style="margin:0;">${FOOTER_NOTE}</p>
+          <td style="padding:20px 32px 24px 32px;border-top:1px solid #e4e4e7;background:#f4f4f5;border-radius:0 0 8px 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#52525b;">
+            ${BRAND_FOOTER_DETAILS}
+            <p style="margin:14px 0 0 0;color:#6a6a72;">${FOOTER_NOTE}</p>
             <p style="margin:8px 0 0 0;">
               ${footerLink}
             </p>
+            <p style="margin:12px 0 0 0;font-size:10px;line-height:15px;color:#6a6a72;">${BRAND_SMALL_PRINT}</p>
           </td>
         </tr>
       </table>
@@ -141,7 +224,13 @@ ${input.bodyHtml}
 </html>`;
 }
 
-/** A crude text alternative, for clients that refuse HTML (and for the provider's own checks). */
+/**
+ * A crude text alternative, for clients that refuse HTML (and for the provider's own checks).
+ *
+ * The blank lines are collapsed rather than preserved: the template is indented for a human
+ * reading the source, and a `</tr>` on its own line would otherwise leave the text part full of
+ * gaps. An indented blank line is a blank line, so spaces around a newline go first.
+ */
 export function htmlToText(html: string): string {
   return html
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
@@ -149,11 +238,16 @@ export function htmlToText(html: string): string {
     .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
+    .replace(/&middot;/g, '·')
+    .replace(/&mdash;/g, '—')
+    .replace(/&ndash;/g, '–')
+    .replace(/&rsquo;/g, '\u2019')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/[ \t]+/g, ' ')
+    .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
