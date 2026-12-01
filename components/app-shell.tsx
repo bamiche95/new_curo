@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   Archive,
+  CalendarDays,
   ContactRound,
   FileBarChart,
   FileMinus,
@@ -26,6 +27,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+import { EventReminders } from '@/components/calendar/event-reminders';
 import { MailAlerts } from '@/components/mail/mail-alerts';
 import { logoutAction } from '@/lib/auth/actions';
 
@@ -40,6 +42,7 @@ const WORKSPACE_LINKS: NavItem[] = [
   { href: '/customers', label: 'Customers', icon: UsersRound },
   { href: '/contacts', label: 'Contacts', icon: ContactRound },
   { href: '/quotes', label: 'Quotes', icon: FileText },
+  { href: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];
 
 /** Everything else in the sidebar's main group. */
@@ -67,27 +70,31 @@ function isCurrent(pathname: string, href: string): boolean {
 /**
  * One sidebar row: icon plus label, collapsing to the icon alone on desktop.
  *
- * `unread` is the mail the row has waiting behind it, and nothing is drawn at zero — an empty Inbox
- * should not leave a small permanent "0" on the navigation. Beside the label it is a pill; on the icon
- * rail there is no room for one, so the count sits on the icon's corner instead.
+ * `count` is whatever waits behind the row — unread mail, reminders due — and `countLabel` is
+ * how that number reads out loud ("3 unread", "2 due"). Nothing is drawn at zero: an empty
+ * Inbox should not leave a small permanent "0" on the navigation. Beside the label the count
+ * is a pill; on the icon rail there is no room for one, so it sits on the icon's corner.
  */
 function SidebarLink({
   item,
   active,
   collapsed,
-  unread = 0,
+  count = 0,
+  countLabel = 'unread',
   onNavigate,
 }: {
   item: NavItem;
   active: boolean;
   collapsed: boolean;
-  /** Unread mail waiting behind this link. Zero draws nothing. */
-  unread?: number;
+  /** What waits behind this link. Zero draws nothing. */
+  count?: number;
+  /** The noun that number counts, for the label a screen reader reads. */
+  countLabel?: string;
   /** Fired when the row is followed, so the mobile drawer can close itself. */
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
-  const count = unread > 99 ? '99+' : String(unread);
+  const badge = count > 99 ? '99+' : String(count);
 
   return (
     <Link
@@ -95,36 +102,34 @@ function SidebarLink({
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       // The badge is decoration on top of this, so the number is said once, in the label's own words.
-      aria-label={unread > 0 ? `${item.label}, ${unread} unread` : undefined}
-      title={
-        collapsed ? (unread > 0 ? `${item.label} — ${unread} unread` : item.label) : undefined
-      }
+      aria-label={count > 0 ? `${item.label}, ${count} ${countLabel}` : undefined}
+      title={collapsed ? (count > 0 ? `${item.label} — ${count} ${countLabel}` : item.label) : undefined}
       className={`relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-[background-color,color,box-shadow] duration-150 ${
         collapsed ? 'md:justify-center md:px-2' : ''
       } ${active ? 'crm-nav-active font-medium' : 'crm-nav-link font-medium'}`}
     >
       <span className="relative shrink-0">
         <Icon aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
-        {collapsed && unread > 0 ? (
+        {collapsed && count > 0 ? (
           // Only the folded rail, never the drawer: below `md` the row is expanded even when the
           // sidebar is "collapsed", and the pill beside the label is what shows there.
           <span
             aria-hidden="true"
             className="absolute -right-1.5 -top-1.5 hidden min-w-[0.95rem] rounded-full bg-[#a5652c] px-1 text-center text-[9px] font-semibold leading-[0.95rem] tabular-nums text-white md:block"
           >
-            {count}
+            {badge}
           </span>
         ) : null}
       </span>
       <span className={`truncate ${collapsed ? 'md:hidden' : ''}`}>{item.label}</span>
-      {unread > 0 ? (
+      {count > 0 ? (
         <span
           aria-hidden="true"
           className={`ml-auto mr-1 shrink-0 rounded-full bg-[#a5652c] px-1.5 text-[11px] font-semibold tabular-nums leading-[1.15rem] text-white ${
             collapsed ? 'md:hidden' : ''
           }`}
         >
-          {count}
+          {badge}
         </span>
       ) : null}
       {active ? (
@@ -148,7 +153,9 @@ function SidebarLink({
  * The **Mail** row's unread badge is drawn from the bell's own count, which the
  * bell reports up through `onUnreadChange` — see `MailAlerts`. The shell does not
  * poll for it, so there is one answer for the whole chrome and one request behind
- * it.
+ * it. **Calendar**'s badge works the same way from `EventReminders`, which also
+ * renders the app-wide reminder dialog: whatever screen somebody is on, an
+ * appointment that comes due blocks it.
  *
  * It is one client component because the sidebar's state has to be shared between
  * the toggle at the top of the sidebar and the panel itself. `children` (the page)
@@ -179,6 +186,9 @@ export function AppShell({
   // never show different totals. Zero on the server pass as well, which is why the markup the browser
   // hydrates has no badge in it.
   const [unreadMail, setUnreadMail] = useState(0);
+  // Reminders due, as `<EventReminders />` last heard them. The same arrangement, for the same
+  // reason: one poll, one number, drawn beside **Calendar**.
+  const [dueReminders, setDueReminders] = useState(0);
 
   // Escape closes the drawer, the way a native <dialog> would.
   useEffect(() => {
@@ -265,6 +275,9 @@ export function AppShell({
                 item={link}
                 active={isCurrent(pathname, link.href)}
                 collapsed={collapsed}
+                // Only Calendar carries a count here: the reminders that are due.
+                count={link.href === '/calendar' ? dueReminders : 0}
+                countLabel="due"
                 onNavigate={() => setMobileOpen(false)}
               />
             ))}
@@ -280,7 +293,8 @@ export function AppShell({
                 active={isCurrent(pathname, link.href)}
                 collapsed={collapsed}
                 // Only Mail has a count to show: it is the one destination with unread mail behind it.
-                unread={link.href === '/mail' ? unreadMail : 0}
+                count={link.href === '/mail' ? unreadMail : 0}
+                countLabel="unread"
                 onNavigate={() => setMobileOpen(false)}
               />
             ))}
@@ -404,6 +418,14 @@ export function AppShell({
         ) : null}
 
         <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+
+        {/*
+          The app-wide reminder. It lives here rather than on `/calendar` so an appointment comes
+          due on whichever screen the person is on, and it is drawn outside `<main>` only because
+          it is not part of the page: a native `<dialog>` is lifted into the top layer on open, so
+          neither the scroll container nor the header's filter can clip it.
+        */}
+        <EventReminders onCountChange={setDueReminders} />
       </div>
     </div>
   );

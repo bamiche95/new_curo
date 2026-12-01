@@ -786,3 +786,65 @@ export type AccessChangeRow = {
   changed_at: Date;
 };
 
+/**
+ * One event on the calendar, as the grid, the day list and its dialog all read it.
+ *
+ * `starts_on` is `YYYY-MM-DD` and `start_time` is `HH:MM` — both formatted in SQL, so
+ * nothing on the way to the browser passes through a `Date` and a timezone (see
+ * `lib/calendar-days.ts`). The customer and contact are optional: an event with no customer
+ * is a plain note on the team calendar.
+ */
+export type CalendarEventItem = {
+  id: string;
+  title: string;
+  notes: string | null;
+  /** The day it sits on, `YYYY-MM-DD`. */
+  starts_on: string;
+  /** The hour it starts, `HH:MM`, or `null` for "sometime that day". */
+  start_time: string | null;
+  status: 'scheduled' | 'done';
+  completed_at: Date | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_account_no: string | null;
+  contact_id: string | null;
+  contact_name: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
+  /** The leads ticked for this event, ascending (30, 14, 2, 1). */
+  reminder_leads: number[];
+  created_at: Date;
+};
+
+/** One contact of a customer, for the event form's `Attention:` picker. */
+export type CalendarContactOption = { id: string; name: string };
+
+/**
+ * One reminder a person owes an answer to, as `/api/calendar/reminders` reports it.
+ *
+ * `lead_days` is the tightest lead that has come due rather than acknowledged, which is why
+ * a laptop that has been off for a week gets one line per event and not four.
+ */
+export type CalendarReminder = {
+  eventId: string;
+  title: string;
+  startsOn: string;
+  startTime: string | null;
+  /** Whole days from today to the event, never negative — a past event never fires. */
+  daysUntil: number;
+  leadDays: number;
+  customerId: string | null;
+  customerName: string | null;
+  customerAccountNo: string | null;
+  contactName: string | null;
+};
+
+/** What the poll answers with: the modal and the sidebar badge read the same numbers. */
+export type CalendarReminderFeed = {
+  /** The server's day, `YYYY-MM-DD`. The browser never decides what "today" is. */
+  today: string;
+  dueCount: number;
+  reminders: CalendarReminder[];
+};
+
+

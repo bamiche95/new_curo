@@ -29,6 +29,8 @@ export function Dialog({
   children,
   width = 'md',
   dropProps,
+  closeLabel = 'Close',
+  footer,
 }: {
   title: string;
   description?: string;
@@ -52,6 +54,16 @@ export function Dialog({
     onDragLeave?: (event: DragEvent<HTMLDialogElement>) => void;
     onDrop?: (event: DragEvent<HTMLDialogElement>) => void;
   };
+  /**
+   * What the ✕ is called for a screen reader. The default is right for a form; a dialog that
+   * is a reminder says what closing it means instead.
+   */
+  closeLabel?: string;
+  /**
+   * A row of actions under the content, separated by a rule. Optional, because most dialogs
+   * end with the buttons their form draws; a reminder has no form and needs its own.
+   */
+  footer?: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -87,7 +99,7 @@ export function Dialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={closeLabel}
             className="crm-secondary-button absolute right-4 top-4 grid size-9 place-items-center rounded-lg border transition"
           >
             <X aria-hidden="true" size={17} />
@@ -95,6 +107,10 @@ export function Dialog({
         </div>
 
         <div className="p-6">{children}</div>
+
+        {footer ? (
+          <div className="border-t border-zinc-200 px-6 py-4 dark:border-zinc-800">{footer}</div>
+        ) : null}
       </div>
     </dialog>
   );

@@ -38,6 +38,12 @@ export const ACTIVITY_TONES: Record<string, 'neutral' | 'positive' | 'warning' |
   CONTACT_MOVED: 'warning',
   CONTACT_DELETED: 'danger',
   TRANSPORT_LINKED: 'positive',
+  // Calendar events attached to the customer. Written on create, save, finish, reopen and delete.
+  EVENT_ADDED: 'neutral',
+  EVENT_UPDATED: 'warning',
+  EVENT_COMPLETED: 'positive',
+  EVENT_REOPENED: 'warning',
+  EVENT_DELETED: 'danger',
 };
 
 /** The card every tab renders its content into. */
