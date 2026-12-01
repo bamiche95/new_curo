@@ -69,6 +69,13 @@ import {
   threadingFor,
 } from '@/lib/mail-compose';
 import { downloadAttachmentParts } from '@/lib/mail-attachment';
+import {
+  ATTACHMENT_ONE_MAX,
+  ATTACHMENT_TOTAL_MAX,
+  ATTACHMENTS_MAX,
+  checkAttachmentBatch,
+  safeFilename,
+} from '@/lib/mail-attachment-rules';
 import { cidResolver } from '@/lib/mail-cid';
 import { inlineAttachmentIdOf } from '@/lib/mail-inline';
 import { extractInlineImages } from '@/lib/mail-inline-images';
@@ -420,29 +427,16 @@ export async function syncMailAction(formData: FormData): Promise<void> {
 /** What the compose window gets back: one sentence, or two when the copy was not filed. */
 export type ComposeState = { error: string | null; note: string | null };
 
-/**
- * The ceilings, all of them below what the mail server itself allows.
- *
- * The server accepts 36 MB of message. Base64 turns 25 MB of files into 34 MB, which is already
- * close to that, and the Server Action carrying the upload is capped at 26 MB by `next.config.ts`.
- * So the numbers here are about failing in this application's own words, one field away from the
- * file that caused it, rather than a framework 413 or an Exchange refusal nobody can act on.
- */
-const ATTACHMENT_ONE_MAX = 10 * 1024 * 1024;
-const ATTACHMENT_TOTAL_MAX = 25 * 1024 * 1024;
-const ATTACHMENTS_MAX = 20;
-
 /** Kept under the `mediumtext` the mirror stores (16 MB) and the reader will render. */
 const BODY_MAX = 1_000_000;
 
-/** The name a file is carried under: no folders, no control characters, nothing absurd. */
-function safeFilename(name: string): string {
-  const base = name.split(/[\\/]/).pop() ?? '';
-  const clean = base.replace(/[\u0000-\u001f\u007f"<>|:*?]/g, '').trim().slice(0, 150);
-  return clean || 'attachment';
-}
-
-/** The files that came with the form, read into memory, plus the pictures lifted from the body. */
+/**
+ * The files that came with the form, read into memory, plus the pictures lifted from the body.
+ *
+ * The ceilings and their sentences belong to `lib/mail-attachment-rules`, which the compose window
+ * also loads: it refuses an oversized file before the upload starts, and this refuses it again
+ * because a form can be posted without the window. Both must say the same thing.
+ */
 async function readAttachments(
   formData: FormData,
   pictures: OutgoingAttachment[]
@@ -452,38 +446,28 @@ async function readAttachments(
     .getAll('attachments')
     .filter((entry): entry is File => entry instanceof File && entry.size > 0);
 
-  if (posted.length + pictures.length > ATTACHMENTS_MAX) {
-    return {
-      ok: false,
-      error: `That is ${posted.length + pictures.length} parts; one message may carry ${ATTACHMENTS_MAX}.`,
-    };
-  }
+  /**
+   * The pictures count against the same ceiling as the files: the server weighs the finished
+   * message, not the two lists. Theirs is checked on its own first, because when they are the
+   * reason, "remove one, or send it as a file instead" is the advice that helps — a lifted picture
+   * has no row in the attachment field to remove.
+   */
+  const pictureBytes = pictures.reduce((sum, picture) => sum + picture.content.byteLength, 0);
+  if (pictureBytes > ATTACHMENT_TOTAL_MAX) return { ok: false, error: PICTURES_TOO_HEAVY };
 
-  // The pictures count against the same ceiling as the files: the server weighs the finished
-  // message, not the two lists.
-  let total = pictures.reduce((sum, picture) => sum + picture.content.byteLength, 0);
-  if (total > ATTACHMENT_TOTAL_MAX) {
-    return { ok: false, error: PICTURES_TOO_HEAVY };
-  }
+  const verdict = checkAttachmentBatch([
+    ...pictures.map((picture) => ({ name: picture.filename, size: picture.content.byteLength })),
+    ...posted.map((file) => ({ name: file.name, size: file.size })),
+  ]);
+  if (!verdict.ok) return verdict;
 
   const files: OutgoingAttachment[] = [...pictures];
 
+  // Everything is weighed above, before a byte is read: a list that is going to be refused must
+  // not first be buffered into memory.
   for (const file of posted) {
-    const name = safeFilename(file.name);
-    if (file.size > ATTACHMENT_ONE_MAX) {
-      return { ok: false, error: `"${name}" is larger than the 10 MB a single attachment may be.` };
-    }
-
-    total += file.size;
-    if (total > ATTACHMENT_TOTAL_MAX) {
-      return {
-        ok: false,
-        error: 'The attachments together are larger than the 25 MB one message may carry.',
-      };
-    }
-
     files.push({
-      filename: name,
+      filename: safeFilename(file.name),
       contentType: file.type || 'application/octet-stream',
       content: Buffer.from(await file.arrayBuffer()),
     });

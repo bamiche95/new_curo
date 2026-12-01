@@ -662,7 +662,10 @@ of it.
   divider-headed, administrator-only **To be deleted**, **Documents to delete** and **Archived**
   links, and **Log out** at its foot. A toggle in its brand row folds it to an icon rail on
   desktop, with the matching expand control at the foot of the rail; below `md` it becomes an
-  off-canvas drawer (with a backdrop, closed by Escape or a link) opened from the hamburger.
+  off-canvas drawer (with a backdrop, closed by Escape or a link) opened from the hamburger. **Mail**
+  carries the unread count of the Inbox on its row — the bell's number, redrawn beside the label and,
+  on the folded rail, on the icon's corner. At zero it draws nothing at all, and past 99 it reads
+  `99+`.
 - The **top bar** is a quiet strip over the white canvas: customer search — which submits the
   `f.name` column filter to `/customers`, and collapses to an icon below `sm` — the mail-alerts bell
   and the signed-in user's initials avatar, which links to **Account** and carries the full name and
@@ -1087,7 +1090,10 @@ server, `GET /api/mail/alerts` for the answer, and `components/mail/mail-alerts.
 toasts and the panel behind them.
 
 - **The bell counts the Inbox**, over every mailbox the person may open — the same number the rail shows
-  on that folder, from the same table. Nothing to configure: no env var, no per-person setting.
+  on that folder, from the same table. Nothing to configure: no env var, no per-person setting. The
+  sidebar's **Mail** row draws that same answer, handed up from the bell rather than fetched a second
+  time, so the bell and the row cannot disagree and the chrome costs one request. The badge moves at
+  poll speed: read a message in the CRM and it drops on the next poll or navigation, not on the click.
 - **It polls, every forty-five seconds**, plus immediately on every navigation, on `focus` and when the
   tab comes back into view. `/api/mail/alerts` answers `{ cursor, baseline, unreadTotal, messages }` and
   is `no-store`. There is no `EventSource` and no websocket, because the process that actually knows

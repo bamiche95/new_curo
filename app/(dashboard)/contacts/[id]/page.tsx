@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Building2, ChevronRight, Mail, Pencil, Phone } from 'lucide-react';
+import { Building2, ChevronRight, CircleCheck, Mail, Pencil, Phone } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Pill } from '@/components/badges';
 import { CustomFieldValues } from '@/components/custom-fields/custom-field-values';
+import { EmailRecordButton } from '@/components/email-record-button';
 import { MailExchangeList } from '@/components/mail/mail-exchange-list';
 import { RecordCard } from '@/components/record-page/record-card';
 import {
@@ -15,7 +16,7 @@ import {
   RecordMeta,
   RecordMetaItem,
 } from '@/components/record-page/record-header';
-import { getContact } from '@/lib/data/contacts';
+import { getContact, getContactMailContext } from '@/lib/data/contacts';
 import { getContactCampaigns } from '@/lib/data/campaigns';
 import { getActiveCustomFields, readCustomFieldValues } from '@/lib/data/custom-fields';
 import { getContactEmails } from '@/lib/data/mail-links';
@@ -48,6 +49,12 @@ function initialsOf(name: string): string {
   return (first + last).toUpperCase();
 }
 
+/** A `?flag=1` that is present, however it was spelled, so the banner cannot be half-shown. */
+function isFlag(value: string | string[] | undefined): boolean {
+  const flag = Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+  const normalised = flag.trim().toLowerCase();
+  return normalised === '1' || normalised === 'true' || normalised === 'yes';
+}
 
 /**
  * A contact record.
@@ -60,16 +67,19 @@ export default async function ContactDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ from?: string | string[] }>;
+  searchParams: Promise<{ from?: string | string[]; emailed?: string | string[] }>;
 }) {
   const { id } = await params;
+  const query = await searchParams;
   // The contacts table this contact was opened from, filters and all. Validated, so
   // the Back link can only ever point back into one of this app's lists.
-  const from = fromParam((await searchParams).from);
+  const from = fromParam(query.from);
   const contact = await getContact(id);
   if (!contact) notFound();
 
   const name = contactName(contact);
+  // Everything the "Email" window opens with, read here so the click needs no request of its own.
+  const mail = await getContactMailContext(id);
   // The campaigns this contact's own address was mailed by. Deliberately the contact's
   // row, not their customer's: a shared `info@` address belongs to one of them, and the
   // campaign was sent once, to that address.
@@ -83,6 +93,22 @@ export default async function ContactDetailPage({
 
   return (
     <div className="crm-record mx-auto max-w-4xl space-y-5">
+      {isFlag(query.emailed) ? (
+        <div className="flex items-start gap-3 rounded-2xl border border-[#cfe3d3] bg-[#eef6ef] px-4 py-3 text-sm text-[#2f5c37]">
+          <CircleCheck
+            aria-hidden="true"
+            className="mt-0.5 shrink-0 text-[#4d8a5a]"
+            size={17}
+            strokeWidth={2}
+          />
+          <p>
+            <strong className="font-semibold">Sent.</strong> Your message went from{' '}
+            {mail?.mailbox?.email ?? 'your mailbox'}, and a copy is filed against{' '}
+            {contact.customer_name} and on this card.
+          </p>
+        </div>
+      ) : null}
+
       <RecordBackLink href={from || '/contacts'} label={returnLabel(from) ?? 'Back to contacts'} />
 
       <RecordHeader
@@ -91,15 +117,7 @@ export default async function ContactDetailPage({
         avatar={<RecordAvatar initials={initialsOf(name)} />}
         actions={
           <>
-            {contact.email ? (
-              <a
-                href={`mailto:${contact.email}`}
-                className="crm-record-secondary inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition"
-              >
-                <Mail aria-hidden="true" size={15} strokeWidth={1.9} />
-                Email
-              </a>
-            ) : null}
+            {mail ? <EmailRecordButton context={mail} from={from} /> : null}
             {contact.phone ? (
               <a
                 href={`tel:${contact.phone}`}

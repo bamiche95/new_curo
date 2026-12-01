@@ -32,6 +32,7 @@ import {
   writeCustomFieldValues,
 } from '@/lib/data/custom-fields';
 import { rememberEmailAddressOn } from '@/lib/data/mail-linking';
+import { recordMailContext } from '@/lib/data/record-mail';
 import {
   customFieldColumnKey,
   describeCustomFieldValue,
@@ -67,6 +68,7 @@ import type {
   PagedResult,
   PurgedCustomerRow,
   QuoteRow,
+  RecordMailContext,
 } from '@/lib/data/types';
 
 export const DEFAULT_PAGE_SIZE = 25;
@@ -2020,6 +2022,31 @@ export async function getCustomer(id: string): Promise<CustomerDetail | undefine
       LIMIT 1`,
     [id, ...(scope?.params ?? [])]
   );
+}
+
+/**
+ * Everything the customer's "Email" window opens with, or null when there is no such customer.
+ *
+ * Read through `getCustomer`, so an archived customer a narrowed account may not open is just as
+ * unemailable as it is unviewable. The draft greets the account, because a letter to a company is
+ * a letter to the company even when one of its people is the address it goes to.
+ */
+export async function getCustomerMailContext(
+  customerId: string
+): Promise<RecordMailContext | null> {
+  const actor = await verifySession();
+
+  const customer = await getCustomer(customerId);
+  if (!customer) return null;
+
+  return recordMailContext({
+    actor,
+    customerId: customer.id,
+    customerName: customer.name,
+    recordName: customer.name,
+    contact: null,
+    greeting: customer.name,
+  });
 }
 
 export async function getCustomerContacts(customerId: string): Promise<ContactRow[]> {

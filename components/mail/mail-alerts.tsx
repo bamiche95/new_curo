@@ -288,10 +288,14 @@ function ViewportPortal({ children }: { children: ReactNode }) {
 /**
  * The bell itself: a count, a panel, the toasts, and the polling that feeds all three.
  *
- * It takes no props. `lib/mail-alerts` resolves the person from the session on every answer, so
- * there is nothing for a page to pass down and nothing that could be passed wrongly.
+ * It needs no configuration: `lib/mail-alerts` resolves the person from the session on every answer,
+ * so there is nothing for a page to pass down and nothing that could be passed wrongly. The one prop
+ * is a way *out* — `onUnreadChange` hands the same number to the shell, which draws it beside **Mail**
+ * in the sidebar. That is deliberate: this poll is the only thing in the browser that knows the total,
+ * so a second reader of `/api/mail/alerts` would be a second chance for the bell and the sidebar to
+ * disagree, and a second request every forty-five seconds for a number already in hand.
  */
-export function MailAlerts() {
+export function MailAlerts({ onUnreadChange }: { onUnreadChange?: (total: number) => void }) {
   const router = useRouter();
   const pathname = usePathname();
 
@@ -314,6 +318,16 @@ export function MailAlerts() {
   const [panelAt, setPanelAt] = useState<{ top: number; right: number } | null>(null);
   /** Ids already announced, in this tab. Loaded from `sessionStorage` on first use. */
   const seenIds = useRef<Set<string> | null>(null);
+  /**
+   * The last `onUnreadChange` the shell handed over, in a ref rather than in the poll's dependency
+   * list. Re-running that effect resets its `lastTotal` and fires an extra request, and a caller that
+   * passed a fresh arrow function on every render would restart the poll on somebody else's keystroke.
+   */
+  const reportUnread = useRef(onUnreadChange);
+
+  useEffect(() => {
+    reportUnread.current = onUnreadChange;
+  }, [onUnreadChange]);
 
   /** One way to change both, so the two cannot disagree. */
   const applyPushState = useCallback((state: PushState) => {
@@ -493,6 +507,9 @@ export function MailAlerts() {
         writeStorage('local', CURSOR_KEY, feed.cursor);
         setFailed(false);
         setUnreadTotal(feed.unreadTotal);
+        // The shell draws the sidebar's badge from this same answer, so the bell and the **Mail** row
+        // cannot report different totals and neither of them has to ask twice.
+        reportUnread.current?.(feed.unreadTotal);
 
         // The same ids a push would have announced: a message that has already been toasted is not
         // toasted again, whichever of the two arrived first.

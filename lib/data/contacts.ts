@@ -33,6 +33,7 @@ import {
   writeCustomFieldValues,
 } from '@/lib/data/custom-fields';
 import { rememberEmailAddressOn } from '@/lib/data/mail-linking';
+import { recordMailContext } from '@/lib/data/record-mail';
 import { customerScopeOf, type CustomerScope } from '@/lib/customer-scope';
 import {
   queryOne,
@@ -43,7 +44,14 @@ import {
   withTransaction,
   type SqlParam,
 } from '@/lib/db';
-import type { ContactDetail, ContactOption, ContactTableRow, PagedResult } from '@/lib/data/types';
+import type {
+  ContactDetail,
+  ContactOption,
+  ContactTableRow,
+  PagedResult,
+  RecordMailContext,
+} from '@/lib/data/types';
+
 
 /** Every read shares this projection, so a row and a record always agree. */
 const CONTACT_SELECT = `
@@ -253,6 +261,32 @@ export async function getContact(contactId: string): Promise<ContactDetail | nul
   );
 
   return row ?? null;
+}
+
+/**
+ * Everything the contact's "Email" window opens with, or null when there is no such contact.
+ *
+ * Read through `getContact`, so a contact a narrowed account may not open cannot be emailed either.
+ * The letter greets the person by their first name, and opens addressed to them — falling back to
+ * the account's own address when they have none of their own.
+ */
+export async function getContactMailContext(contactId: string): Promise<RecordMailContext | null> {
+  const actor = await verifySession();
+
+  const contact = await getContact(contactId);
+  if (!contact) return null;
+
+  const name =
+    [contact.first_name, contact.last_name].filter(Boolean).join(' ').trim() || 'Unnamed contact';
+
+  return recordMailContext({
+    actor,
+    customerId: contact.customer_id,
+    customerName: contact.customer_name,
+    recordName: name,
+    contact: { id: contact.id, name },
+    greeting: contact.first_name?.trim() || name,
+  });
 }
 
 /** The customer behind an id, for the attach picker's initial value. */

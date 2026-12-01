@@ -381,6 +381,37 @@ export type ContactTableRow = {
 /** A contact on its own record page (the same fields as a table row). */
 export type ContactDetail = ContactTableRow;
 
+/** One person a record's email window can be addressed to. `id: null` is the account itself. */
+export type RecordMailRecipient = {
+  id: string | null;
+  name: string;
+  email: string;
+};
+
+/**
+ * Everything the "Email" window on a customer or a contact opens with.
+ *
+ * Read from the record rather than from the screen, so the same window appears whether it was
+ * opened from the customer's page or from one of their contacts' (`lib/data/record-mail`).
+ */
+export type RecordMailContext = {
+  customerId: string;
+  /** The contact whose page opened the window, or null on a customer's page. */
+  contactId: string | null;
+  /** The record the window belongs to: the customer's name, or the contact's. */
+  recordName: string;
+  customerName: string;
+  /** The customer's people, by surname, with the account's own address last. */
+  recipients: RecordMailRecipient[];
+  /** Who the window opens addressed to, or null when nobody on the account has an address. */
+  primary: RecordMailRecipient | null;
+  /** The mailbox the message would leave from: the sender's own when they have one. */
+  mailbox: { id: string; name: string; email: string } | null;
+  subject: string;
+  /** The first draft, already carrying the greeting and the mailbox's signature. */
+  html: string;
+};
+
 /** One choice in the "attach to customer" picker. */
 export type ContactOption = {
   id: string;

@@ -64,33 +64,69 @@ function isCurrent(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** One sidebar row: icon plus label, collapsing to the icon alone on desktop. */
+/**
+ * One sidebar row: icon plus label, collapsing to the icon alone on desktop.
+ *
+ * `unread` is the mail the row has waiting behind it, and nothing is drawn at zero — an empty Inbox
+ * should not leave a small permanent "0" on the navigation. Beside the label it is a pill; on the icon
+ * rail there is no room for one, so the count sits on the icon's corner instead.
+ */
 function SidebarLink({
   item,
   active,
   collapsed,
+  unread = 0,
   onNavigate,
 }: {
   item: NavItem;
   active: boolean;
   collapsed: boolean;
+  /** Unread mail waiting behind this link. Zero draws nothing. */
+  unread?: number;
   /** Fired when the row is followed, so the mobile drawer can close itself. */
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
+  const count = unread > 99 ? '99+' : String(unread);
 
   return (
     <Link
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      title={collapsed ? item.label : undefined}
+      // The badge is decoration on top of this, so the number is said once, in the label's own words.
+      aria-label={unread > 0 ? `${item.label}, ${unread} unread` : undefined}
+      title={
+        collapsed ? (unread > 0 ? `${item.label} — ${unread} unread` : item.label) : undefined
+      }
       className={`relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-[background-color,color,box-shadow] duration-150 ${
         collapsed ? 'md:justify-center md:px-2' : ''
       } ${active ? 'crm-nav-active font-medium' : 'crm-nav-link font-medium'}`}
     >
-      <Icon aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
+      <span className="relative shrink-0">
+        <Icon aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
+        {collapsed && unread > 0 ? (
+          // Only the folded rail, never the drawer: below `md` the row is expanded even when the
+          // sidebar is "collapsed", and the pill beside the label is what shows there.
+          <span
+            aria-hidden="true"
+            className="absolute -right-1.5 -top-1.5 hidden min-w-[0.95rem] rounded-full bg-[#a5652c] px-1 text-center text-[9px] font-semibold leading-[0.95rem] tabular-nums text-white md:block"
+          >
+            {count}
+          </span>
+        ) : null}
+      </span>
       <span className={`truncate ${collapsed ? 'md:hidden' : ''}`}>{item.label}</span>
+      {unread > 0 ? (
+        <span
+          aria-hidden="true"
+          className={`ml-auto mr-1 shrink-0 rounded-full bg-[#a5652c] px-1.5 text-[11px] font-semibold tabular-nums leading-[1.15rem] text-white ${
+            collapsed ? 'md:hidden' : ''
+          }`}
+        >
+          {count}
+        </span>
+      ) : null}
       {active ? (
         <span
           aria-hidden="true"
@@ -108,6 +144,11 @@ function SidebarLink({
  * carries the brand, the workspace lists (Customers, Contacts, Quotes), the rest
  * of the navigation and sign out, plus the content column beside it with a quiet
  * top bar of customer search, mail alerts and the signed-in user's avatar.
+ *
+ * The **Mail** row's unread badge is drawn from the bell's own count, which the
+ * bell reports up through `onUnreadChange` — see `MailAlerts`. The shell does not
+ * poll for it, so there is one answer for the whole chrome and one request behind
+ * it.
  *
  * It is one client component because the sidebar's state has to be shared between
  * the toggle at the top of the sidebar and the panel itself. `children` (the page)
@@ -133,6 +174,11 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   // Below `md` the sidebar is off-canvas; this lifts it over the page.
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Unread mail, as the bell in the top bar last heard it. The bell owns the number — it is the one
+  // that polls `/api/mail/alerts` — and the sidebar's **Mail** row only redraws it, so the two can
+  // never show different totals. Zero on the server pass as well, which is why the markup the browser
+  // hydrates has no badge in it.
+  const [unreadMail, setUnreadMail] = useState(0);
 
   // Escape closes the drawer, the way a native <dialog> would.
   useEffect(() => {
@@ -233,6 +279,8 @@ export function AppShell({
                 item={link}
                 active={isCurrent(pathname, link.href)}
                 collapsed={collapsed}
+                // Only Mail has a count to show: it is the one destination with unread mail behind it.
+                unread={link.href === '/mail' ? unreadMail : 0}
                 onNavigate={() => setMobileOpen(false)}
               />
             ))}
@@ -332,7 +380,7 @@ export function AppShell({
               <Search aria-hidden="true" size={17} />
             </Link>
 
-            <MailAlerts />
+            <MailAlerts onUnreadChange={setUnreadMail} />
 
             <Link
               href="/account/password"

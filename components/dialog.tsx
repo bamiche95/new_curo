@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import type { ReactNode } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 /** The three modal widths, as the class strings Tailwind can see at build time. */
@@ -28,6 +28,7 @@ export function Dialog({
   onClose,
   children,
   width = 'md',
+  dropProps,
 }: {
   title: string;
   description?: string;
@@ -38,6 +39,19 @@ export function Dialog({
    * the smallest that does the job, because a dialog is a detour, not a page.
    */
   width?: 'md' | 'lg' | 'xl';
+  /**
+   * Handlers for a drag that ends anywhere on the dialog, spread onto the `<dialog>` itself.
+   *
+   * Typed for this element so a caller passing the attachment field's handlers (typed for a plain
+   * element) still fits, and declared here without importing them: a dialog is used by forms that
+   * have nothing to do with files, and it should not grow a dependency on the one that does.
+   */
+  dropProps?: {
+    onDragEnter?: (event: DragEvent<HTMLDialogElement>) => void;
+    onDragOver?: (event: DragEvent<HTMLDialogElement>) => void;
+    onDragLeave?: (event: DragEvent<HTMLDialogElement>) => void;
+    onDrop?: (event: DragEvent<HTMLDialogElement>) => void;
+  };
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -51,6 +65,7 @@ export function Dialog({
     <dialog
       ref={dialogRef}
       onClose={onClose}
+      {...dropProps}
       // A backdrop click targets the dialog element itself; the content sits in
       // its own padded box, so a click inside it never reaches this handler.
       onClick={(event) => {

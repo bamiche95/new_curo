@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Archive, Mail, MessageSquare, Pencil, Phone } from 'lucide-react';
+import { Archive, CircleCheck, Mail, MessageSquare, Pencil, Phone } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { IndustryBadge, Pill, StatusBadge } from '@/components/badges';
@@ -15,6 +15,7 @@ import { JobsTab } from '@/components/customer-detail/jobs-tab';
 import { QuotesTab } from '@/components/customer-detail/quotes-tab';
 import { CustomerTabs, tabKey } from '@/components/customer-detail/tabs';
 import { UpdatesTab } from '@/components/customer-detail/updates-tab';
+import { EmailRecordButton } from '@/components/email-record-button';
 import {
   RecordAvatar,
   RecordBackLink,
@@ -31,6 +32,7 @@ import {
   getCustomerAddresses,
   getCustomerCommunications,
   getCustomerContacts,
+  getCustomerMailContext,
   getCustomerQuotes,
   getCustomerTabCounts,
   getLookupOptions,
@@ -52,7 +54,10 @@ export const metadata: Metadata = {
 };
 
 type SearchParams = {
+  /** The tab the record is showing; anything unrecognised falls back to the first. */
   tab?: string | string[];
+  /** Set by a send, so the page can say the message went. */
+  emailed?: string | string[];
   page?: string | string[];
   activityPage?: string | string[];
   /** The customers table this record was opened from, so Back can restore it. */
@@ -62,6 +67,12 @@ type SearchParams = {
 function firstValue(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';
   return value ?? '';
+}
+
+/** A `?flag=1` that is present, however it was spelled, so the banner cannot be half-shown. */
+function isFlag(value: string | string[] | undefined): boolean {
+  const flag = firstValue(value).trim().toLowerCase();
+  return flag === '1' || flag === 'true' || flag === 'yes';
 }
 
 function pageNumber(value: string | string[] | undefined): number {
@@ -107,6 +118,9 @@ export default async function CustomerDetailPage({
   // The table this record was opened from, filters and all. Validated, so the Back
   // link can only ever point back into one of this app's lists.
   const from = fromParam(query.from);
+
+  // Everything the "Email" window opens with, read here so the click needs no request of its own.
+  const mail = await getCustomerMailContext(id);
 
   const counts = await getCustomerTabCounts(id);
 
@@ -224,6 +238,28 @@ export default async function CustomerDetailPage({
         </div>
       ) : null}
 
+      {isFlag(query.emailed) ? (
+        <div className="flex items-start gap-3 rounded-2xl border border-[#cfe3d3] bg-[#eef6ef] px-4 py-3 text-sm text-[#2f5c37]">
+          <CircleCheck
+            aria-hidden="true"
+            className="mt-0.5 shrink-0 text-[#4d8a5a]"
+            size={17}
+            strokeWidth={2}
+          />
+          <p>
+            <strong className="font-semibold">Sent.</strong> Your message went from{' '}
+            {mail?.mailbox?.email ?? 'your mailbox'}, and a copy is filed in their{' '}
+            <Link
+              href={withFrom(`/customers/${customer.id}?tab=emails`, from)}
+              className="crm-record-link font-medium"
+            >
+              emails
+            </Link>
+            .
+          </p>
+        </div>
+      ) : null}
+
       <RecordBackLink
         href={from || '/customers'}
         label={returnLabel(from) ?? 'Back to customers'}
@@ -234,13 +270,16 @@ export default async function CustomerDetailPage({
         title={customer.name}
         avatar={<RecordAvatar initials={initialsOf(customer.name)} />}
         actions={
-          <Link
-            href={withFrom(`/customers/${customer.id}/edit`, from)}
-            className="crm-record-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition"
-          >
-            <Pencil aria-hidden="true" size={15} strokeWidth={2} />
-            Edit customer
-          </Link>
+          <>
+            {mail ? <EmailRecordButton context={mail} from={from} tab={tab} /> : null}
+            <Link
+              href={withFrom(`/customers/${customer.id}/edit`, from)}
+              className="crm-record-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition"
+            >
+              <Pencil aria-hidden="true" size={15} strokeWidth={2} />
+              Edit customer
+            </Link>
+          </>
         }
         badges={
           <>

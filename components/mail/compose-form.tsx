@@ -1,9 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { Loader2, Paperclip, Send, X } from 'lucide-react';
-import { useActionState, useRef, useState } from 'react';
+import { Loader2, Paperclip, Send } from 'lucide-react';
+import { useActionState, useState } from 'react';
 
+import {
+  AttachmentDropOverlay,
+  AttachmentField,
+  useAttachments,
+} from '@/components/mail/attachment-field';
 import { RichTextEditor } from '@/components/rich-text-editor';
 import { sendMailAction, type ComposeState } from '@/lib/mail-actions';
 import type { ComposeMode } from '@/lib/mail-compose';
@@ -88,30 +93,15 @@ export function ComposeForm({
   const [state, formAction, pending] = useActionState(sendMailAction, NOTHING_SAID);
   const [html, setHtml] = useState(initialHtml);
   const [copiesOpen, setCopiesOpen] = useState(showCcBcc);
-
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-
-  /** Takes a file off the list by rebuilding the input's own FileList, which cannot be edited. */
-  const removeFile = (index: number) => {
-    const input = fileInput.current;
-    if (!input) return;
-
-    const kept = new DataTransfer();
-    for (const [position, file] of Array.from(input.files ?? []).entries()) {
-      if (position !== index) kept.items.add(file);
-    }
-
-    input.files = kept.files;
-    setFiles(Array.from(kept.files));
-  };
+  const attachments = useAttachments({ disabled: pending });
 
   return (
     <form
       action={formAction}
-      className="crm-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border"
+      {...attachments.dropProps}
+      className="crm-panel relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border"
     >
+      <AttachmentDropOverlay show={attachments.dragging} label="Drop files to attach" />
       <input type="hidden" name="mailbox" value={mailboxId} />
       <input type="hidden" name="folder" value={folderPath} />
       <input type="hidden" name="page" value={page} />
@@ -272,59 +262,19 @@ export function ComposeForm({
             </fieldset>
           ) : null}
 
-          <label
-            htmlFor="compose-attachments"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-900"
-          >
-            <Paperclip aria-hidden="true" size={14} />
-            Attach files
-          </label>
-          <input
-            ref={fileInput}
-            id="compose-attachments"
-            name="attachments"
-            type="file"
-            multiple
-            className="sr-only"
-            onChange={(event) => setFiles(Array.from(event.currentTarget.files ?? []))}
+          {/*
+            The field owns its own hidden `<input name="attachments">`, so a dropped file and a
+            picked one reach the action the same way.
+          */}
+          <AttachmentField
+            files={attachments.files}
+            error={attachments.error}
+            totalBytes={attachments.totalBytes}
+            removeFile={attachments.removeFile}
+            inputRef={attachments.inputRef}
+            pickFiles={attachments.pickFiles}
+            disabled={pending}
           />
-
-          {files.length > 0 ? (
-            <>
-              <ul className="space-y-1">
-                {files.map((file, index) => (
-                  <li
-                    key={`${file.name}-${index}`}
-                    className="flex items-center gap-2 rounded-lg border border-zinc-200 px-2 py-1 text-xs dark:border-zinc-800"
-                  >
-                    <Paperclip aria-hidden="true" size={12} className="shrink-0 text-zinc-400" />
-                    <span className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200">
-                      {file.name}
-                    </span>
-                    <span className="shrink-0 text-zinc-500 dark:text-zinc-400">
-                      {formatBytes(file.size)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeFile(index)}
-                      title={`Remove ${file.name}`}
-                      aria-label={`Remove ${file.name}`}
-                      className="shrink-0 rounded-md p-0.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-red-950/60 dark:hover:text-red-300"
-                    >
-                      <X aria-hidden="true" size={13} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {formatBytes(totalBytes)} attached, up to 25 MB in total.
-              </p>
-            </>
-          ) : (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Files travel with the message: up to 10 MB each, 25 MB in total.
-            </p>
-          )}
         </div>
           <span
             id="compose-body-label"
@@ -348,8 +298,8 @@ export function ComposeForm({
 
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-zinc-200 px-4 py-2.5 dark:border-zinc-800">
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          {files.length > 0
-            ? `${files.length} file${files.length === 1 ? '' : 's'} attached, ${formatBytes(totalBytes)}`
+          {attachments.files.length > 0
+            ? `${attachments.files.length} file${attachments.files.length === 1 ? '' : 's'} attached, ${formatBytes(attachments.totalBytes)}`
             : 'Nothing leaves this screen until Send is pressed.'}
         </p>
         <button
