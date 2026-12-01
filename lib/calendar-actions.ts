@@ -30,9 +30,10 @@ export type CalendarActionResult = { ok: true } | { ok: false; error: string };
  * Reads the event form. Server Actions are reachable by direct POST, so every value here is
  * untrusted and the data layer checks it again.
  *
- * The reminder leads arrive as repeated `leads` checkboxes, and the customer as the hidden
- * field `CustomerPicker` writes. A cleared checkbox submits nothing at all, which is what
- * "no reminders for this one" looks like.
+ * The reminder leads arrive as repeated `leads` checkboxes, the share list as repeated
+ * `shareWith` ones, and the customer as the hidden field `CustomerPicker` writes. A cleared
+ * checkbox submits nothing at all, which is what "no reminders for this one" and "shared with
+ * nobody" both look like.
  */
 function readEventForm(formData: FormData): {
   values: Record<string, string>;
@@ -48,10 +49,16 @@ function readEventForm(formData: FormData): {
     .getAll('leads')
     .map((value) => Number(value))
     .filter((value) => Number.isFinite(value));
+  const shareWith = formData
+    .getAll('shareWith')
+    .map((value) => String(value ?? '').trim())
+    .filter((value) => value !== '');
 
   return {
-    values: { title, notes, startsOn, startTime, customerId, contactId },
-    input: { title, notes, startsOn, startTime, customerId, contactId, leads },
+    // The share list is echoed back comma-joined, because the form redraws its checkboxes from
+    // one string and a rejected submit must not quietly un-tick everybody.
+    values: { title, notes, startsOn, startTime, customerId, contactId, shareWith: shareWith.join(',') },
+    input: { title, notes, startsOn, startTime, customerId, contactId, leads, shareWith },
   };
 }
 

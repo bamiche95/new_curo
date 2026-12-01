@@ -10,13 +10,19 @@
  * lines for a laptop that has been shut for a week — it produces one, and the newest answer
  * is the one that counts.
  *
- * Two rules keep the reminder honest:
+ * Three rules keep the reminder honest:
  *
  *   * The floor is the server's own `CURDATE()`, and an event whose day has passed never
  *     fires. There is no catch-up, no backlog and no stale cursor: the answer is computed
  *     from rows every time it is asked for.
- *   * Whoever created an event *today* is not reminded of it today. Writing an appointment
- *     is not a reason to be interrupted by a modal about it.
+ *   * Only what this person is personally involved in: their own events and the ones shared
+ *     with them. An administrator may read every calendar, but being interrupted about a
+ *     colleague's appointment — and writing an answer of their own against it — is not
+ *     reading it, so the reminder asks the narrower question.
+ *   * Whoever created an event *today* is counted, but is not interrupted by it today: the row
+ *     comes back with `createdToday` set, the sidebar's badge includes it and the modal leaves
+ *     it out until tomorrow. Writing an appointment is not a reason to be confronted with it,
+ *     and it is not a reason for the badge to pretend the appointment is not there either.
  *
  * Answering writes rows rather than moving a marker, so it is per person (two people at two
  * keyboards answer separately), idempotent (the unique key), and permanent across restarts.
@@ -26,9 +32,8 @@
 import 'server-only';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
-import { customerScopeOf } from '@/lib/customer-scope';
 import { queryRows, run } from '@/lib/db';
-import { getCalendarEvent, serverToday } from '@/lib/data/calendar';
+import { calendarPersonalSql, getCalendarEvent, serverToday } from '@/lib/data/calendar';
 import type { CalendarReminder, CalendarReminderFeed } from '@/lib/data/types';
 
 /** The two things a person may say to a reminder. */
@@ -46,6 +51,8 @@ type ReminderRow = {
   customerName: string | null;
   customerAccountNo: string | null;
   contactName: string | null;
+  createdBy: string | null;
+  createdToday: number | string | null;
 };
 
 /**
@@ -56,15 +63,22 @@ type ReminderRow = {
  * — which is exactly the "four modals for one event" it exists to avoid. The outer
  * `WHERE due.leadDays IS NOT NULL` then drops the events with nothing due, which is every
  * event outside all of its windows and every event this person has already answered.
+ *
+ * This one list is also the sidebar's number, so nothing here is filtered for being awkward:
+ * an appointment this person added today comes back like any other, marked `createdToday` so
+ * that the modal — and only the modal — can wait until tomorrow.
  */
 export async function calendarReminderFeed(user: AuthUser): Promise<CalendarReminderFeed> {
-  const scope = customerScopeOf(user, 'cu');
-  // An event with a customer the reader may not see must not interrupt them about it.
-  const visibility = scope ? `(e.customer_id IS NULL OR ${scope.sql})` : '1 = 1';
+  // The personal clause, not the calendar's: this person is owed an answer to their own events
+  // and the ones shared with them, and an administrator is not interrupted about anybody
+  // else's. It is the same predicate the calendar draws with, so the number beside **Calendar**
+  // can never disagree with what is on the page.
+  const personal = calendarPersonalSql(user);
 
   const rows = await queryRows<ReminderRow>(
     `SELECT due.eventId, due.title, due.startsOn, due.startTime, due.daysUntil, due.leadDays,
-            due.customerId, due.customerName, due.customerAccountNo, due.contactName
+            due.customerId, due.customerName, due.customerAccountNo, due.contactName,
+            due.createdBy, due.createdToday
        FROM (
          SELECT e.id AS eventId, e.title,
                 DATE_FORMAT(e.starts_on, '%Y-%m-%d') AS startsOn,
@@ -83,19 +97,23 @@ export async function calendarReminderFeed(user: AuthUser): Promise<CalendarRemi
                 ) AS leadDays,
                 e.customer_id AS customerId, cu.name AS customerName,
                 cu.account_no AS customerAccountNo,
-                NULLIF(TRIM(CONCAT_WS(' ', ct.first_name, ct.last_name)), '') AS contactName
+                NULLIF(TRIM(CONCAT_WS(' ', ct.first_name, ct.last_name)), '') AS contactName,
+                -- Who wrote it and when, as plain columns rather than as a bound comparison:
+                -- the deciding is the caller's, and a parameter here would have to be threaded
+                -- into the SELECT list ahead of the join's own.
+                e.created_by AS createdBy,
+                (DATE(e.created_at) = CURDATE()) AS createdToday
            FROM calendar_events e
            LEFT JOIN customers cu ON cu.id = e.customer_id
            LEFT JOIN contacts ct ON ct.id = e.contact_id
           WHERE e.status = 'scheduled'
             AND e.completed_at IS NULL
             AND e.starts_on >= CURDATE()
-            AND ${visibility}
-            AND (e.created_by IS NULL OR e.created_by <> ? OR DATE(e.created_at) < CURDATE())
+            AND ${personal.sql}
        ) due
       WHERE due.leadDays IS NOT NULL
       ORDER BY due.startsOn ASC, (due.startTime IS NULL) ASC, due.startTime ASC, due.title ASC`,
-    [user.id, ...(scope?.params ?? []), user.id]
+    [user.id, ...personal.params]
   );
 
   const reminders: CalendarReminder[] = rows.map((row) => ({
@@ -109,6 +127,8 @@ export async function calendarReminderFeed(user: AuthUser): Promise<CalendarRemi
     customerName: row.customerName,
     customerAccountNo: row.customerAccountNo,
     contactName: row.contactName,
+    // A `created_by` that has since been emptied belongs to nobody, so it can never be "mine".
+    createdToday: row.createdBy === user.id && Number(row.createdToday) === 1,
   }));
 
   return { today: await serverToday(), dueCount: reminders.length, reminders };
@@ -133,8 +153,10 @@ export async function answerCalendarReminder(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const user = await verifySession();
 
-  // Reading it first re-checks that this event is one this person may see at all.
-  const event = await getCalendarEvent(eventId);
+  // Reading it first re-checks that this event is one this person may see at all — and asks the
+  // narrower question, because an administrator may read a colleague's event without being
+  // owed an answer to it.
+  const event = await getCalendarEvent(eventId, { personal: true });
   if (!event) return { ok: false, error: 'That appointment is no longer on the calendar.' };
 
   const acknowledge = answer === 'acknowledge';

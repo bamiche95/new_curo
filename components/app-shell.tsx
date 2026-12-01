@@ -71,9 +71,10 @@ function isCurrent(pathname: string, href: string): boolean {
  * One sidebar row: icon plus label, collapsing to the icon alone on desktop.
  *
  * `count` is whatever waits behind the row — unread mail, reminders due — and `countLabel` is
- * how that number reads out loud ("3 unread", "2 due"). Nothing is drawn at zero: an empty
- * Inbox should not leave a small permanent "0" on the navigation. Beside the label the count
- * is a pill; on the icon rail there is no room for one, so it sits on the icon's corner.
+ * how that number reads out loud ("3 unread", "2 reminders due"). Nothing is drawn at zero:
+ * an empty Inbox should not leave a small permanent "0" on the navigation. Beside the label
+ * the count is a pill; on the icon rail there is no room for one, so it sits on the icon's
+ * corner.
  */
 function SidebarLink({
   item,
@@ -275,9 +276,10 @@ export function AppShell({
                 item={link}
                 active={isCurrent(pathname, link.href)}
                 collapsed={collapsed}
-                // Only Calendar carries a count here: the reminders that are due.
+                // Only Calendar carries a count here: the reminders that are due, including the
+                // ones this person wrote today — see `lib/calendar-reminders`.
                 count={link.href === '/calendar' ? dueReminders : 0}
-                countLabel="due"
+                countLabel={dueReminders === 1 ? 'reminder due' : 'reminders due'}
                 onNavigate={() => setMobileOpen(false)}
               />
             ))}

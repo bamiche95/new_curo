@@ -3,11 +3,13 @@
 -- The calendar: an event, the reminder leads chosen for it, and what each person said
 -- about each one.
 --
---   * `calendar_events` is one dated thing on the shared calendar, attached to a customer
+--   * `calendar_events` is one dated thing on the calendar, attached to a customer
 --     (and optionally one of that customer's contacts). The date is a DATE, because a
 --     birthday or a site visit is a day first and a time second: `start_time` is optional
 --     and carries no timezone at all, which is deliberate — this is the office wall clock,
 --     exactly like `documents.document_expiry_date` and its hour.
+--     An event is private to whoever wrote it: `created_by` is what makes it visible, and
+--     `025_calendar_event_shares.sql` is what lets its author widen that.
 --   * `status` is `scheduled` or `done`. `completed_at` records when it was ticked off, and
 --     a completed event keeps its date so the month it happened in still shows it.
 --     Cancelling is a different thing from finishing, so a cancelled event is deleted: the
@@ -42,8 +44,9 @@
 --
 --    `starts_on` is indexed together with `status`, because every read of this table is
 --    "the scheduled events between two dates" — the month on screen, the dashboard's
---    coming-up card, and the reminder poll. `created_by` keeps its own index so the
---    "an author's own event created today does not block them" test stays cheap.
+--    coming-up card, and the reminder poll. `created_by` keeps its own index because it is
+--    half of the visibility predicate ("my own events"), so it is read on every one of
+--    those queries rather than only by the "created today" test.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `calendar_events` (
   `id` varchar(36) COLLATE utf8mb4_unicode_ci NOT NULL,

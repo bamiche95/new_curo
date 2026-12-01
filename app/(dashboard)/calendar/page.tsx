@@ -11,7 +11,7 @@ import {
   type DayKey,
   type MonthKey,
 } from '@/lib/calendar-days';
-import { listCalendarEvents, serverToday } from '@/lib/data/calendar';
+import { listCalendarColleagues, listCalendarEvents, serverToday } from '@/lib/data/calendar';
 
 export const metadata: Metadata = {
   title: 'Calendar',
@@ -44,13 +44,19 @@ function chosenDay(value: string | undefined, month: MonthKey, today: DayKey): D
 }
 
 /**
- * The team calendar: a month at a time, with the chosen day's events beside it.
+ * The calendar: a month at a time, with the chosen day's events beside it.
  *
  * The page is a Server Component and stays one — `CalendarView` owns the dialogs and the day
  * selection, and takes a plain list of events. Everything that decides *what* is shown is here
  * or in the query: the month (`?month=`, defaulting to the server's own), the day (`?day=`),
  * and the six weeks the grid draws, which is a wider range than the month precisely so the
  * faded days either side are not empty.
+ *
+ * An event is private to whoever added it — this page shows the reader their own and the ones
+ * shared with them, plus every event if they are an administrator — so `listCalendarEvents`
+ * answers a different question for each person who opens it. The colleagues the form offers to
+ * share with are loaded here rather than by an action, because they are the same list for the
+ * whole screen and the form is a dialog over it.
  *
  * "Today" is `CURDATE()` on the server and is passed down, so the ring on the grid, every
  * "Today"/"Tomorrow" heading and the reminders all agree, whatever the browser's clock says.
@@ -69,6 +75,9 @@ export default async function CalendarPage({
   const grid = monthGrid(month);
 
   const events = await listCalendarEvents(grid.start, grid.end);
+  const colleagues = await listCalendarColleagues();
 
-  return <CalendarView month={month} day={day} today={today} events={events} />;
+  return (
+    <CalendarView month={month} day={day} today={today} events={events} colleagues={colleagues} />
+  );
 }

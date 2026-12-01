@@ -791,8 +791,12 @@ export type AccessChangeRow = {
  *
  * `starts_on` is `YYYY-MM-DD` and `start_time` is `HH:MM` — both formatted in SQL, so
  * nothing on the way to the browser passes through a `Date` and a timezone (see
- * `lib/calendar-days.ts`). The customer and contact are optional: an event with no customer
- * is a plain note on the team calendar.
+ * `lib/calendar-days.ts`). The customer and contact are optional: an event need not be about
+ * one.
+ *
+ * An event is **private**: this row reaches the reader because they wrote it, because they are
+ * an administrator, or because its author shared it with them (`shared_with`). That decision is
+ * made in the query (`lib/data/calendar.ts`), not here — this type only carries the answer.
  */
 export type CalendarEventItem = {
   id: string;
@@ -813,8 +817,27 @@ export type CalendarEventItem = {
   created_by_name: string | null;
   /** The leads ticked for this event, ascending (30, 14, 2, 1). */
   reminder_leads: number[];
+  /**
+   * The colleagues this event has been shared with, by name.
+   *
+   * The author is never in here — being the author already means seeing it — and neither is
+   * anybody whose account has since been deleted.
+   */
+  shared_with: CalendarSharee[];
+  /**
+   * Whether the reader may change this event: the author, or an administrator.
+   *
+   * Computed once by the query that read the row, and read by both the dialog (which buttons to
+   * draw) and the write paths (which refuse). The dialog is a convenience — the data layer
+   * re-checks, because a Server Action is reachable by direct POST.
+   */
+  can_edit: boolean;
   created_at: Date;
 };
+
+/** One colleague an event may be shared with, or already is. */
+export type CalendarSharee = { id: string; name: string };
+
 
 /** One contact of a customer, for the event form's `Attention:` picker. */
 export type CalendarContactOption = { id: string; name: string };
@@ -837,12 +860,25 @@ export type CalendarReminder = {
   customerName: string | null;
   customerAccountNo: string | null;
   contactName: string | null;
+  /**
+   * True when this person is the one who added the appointment today.
+   *
+   * It is still counted, because the sidebar badge has to be honest about what is outstanding
+   * and an appointment written at nine o'clock is genuinely there. The dialog is what leaves it
+   * alone until tomorrow: writing an appointment is not a reason to be interrupted by it. A
+   * `created_by` that has since been emptied is never anybody's.
+   */
+  createdToday: boolean;
 };
 
 /** What the poll answers with: the modal and the sidebar badge read the same numbers. */
 export type CalendarReminderFeed = {
   /** The server's day, `YYYY-MM-DD`. The browser never decides what "today" is. */
   today: string;
+  /**
+   * Every outstanding reminder, including one this person added today — the badge is read as
+   * "what is still owed an answer", so the dialog's own quiet spell must not shrink it.
+   */
   dueCount: number;
   reminders: CalendarReminder[];
 };

@@ -648,7 +648,7 @@ status printed once above its rows:
 
 ### Calendar
 
-`/calendar` is the team's calendar, a month at a time, and the one feature in the CRM that interrupts you.
+`/calendar` is your calendar, a month at a time, and the one feature in the CRM that interrupts you.
 
 - The **page** is a Server Component (`app/(dashboard)/calendar/page.tsx`) and stays one: the month
   (`?month=2026-03`, defaulting to the server's own) and the chosen day (`?day=2026-03-14`) are in the
@@ -660,19 +660,30 @@ status printed once above its rows:
 - An **event** is a title, a day, an optional time, optional notes, and optionally a customer and one of
   that customer's contacts. The date is a `DATE` and the time a `TIME`, both formatted to `YYYY-MM-DD` and
   `HH:MM` in SQL, so nothing on the way to the browser passes through a `Date` and a timezone — the same
-  rule a document's expiry follows. An event with no customer is a note on the shared calendar rather
-  than a customer's appointment.
+  rule a document's expiry follows. An event need not be about a customer at all.
+- An event is **private to whoever wrote it**. Exactly three people see one: its author, an
+  administrator, and the colleagues the author ticked under **Share with** on the form
+  (`calendar_event_shares`, one row per person, the author deliberately never in it). There is no other
+  way in — the old rule, which showed an event to whoever could see its customer, is gone, because it
+  put everybody's appointments on everybody's screen. Only the author or an administrator may edit,
+  finish or delete an event; a colleague it was shared with reads it and answers its reminder, and the
+  dialog offers them no buttons at all.
 - The **reminders** are the point. Every event carries up to four leads — **30, 14, 2 and 1 days
-  before** — all ticked by default and each one switchable off. When a lead comes due, everybody who can
-  see the event gets a **blocking modal** on the next page they open: one row per appointment, with
+  before** — all ticked by default and each one switchable off. When a lead comes due, everybody it is
+  shared with gets a **blocking modal** on the next page they open: one row per appointment, with
   **Acknowledge** (never mention it again) and **Snooze** (ask tomorrow), plus **Acknowledge all** /
   **Snooze all** when there is more than one. Closing it with the ✕ or Escape is "not now" — that is
   remembered for the browsing session only, so the next visit is not blocked again but tomorrow is.
-- What fires is **one row per event**: `calendar_reminders.ts` picks the *tightest* lead that has come
+- Reminders are **narrower than reading**: they go to the author and the people the event is shared
+  with, and never to an administrator who merely *may* read every calendar. Opening somebody else's
+  event is reading it; being interrupted about it, and writing an answer of your own against it, is not.
+- What fires is **one row per event**: `calendar-reminders.ts` picks the *tightest* lead that has come
   due rather than one row per lead, so a laptop that has been shut for a week gets one reminder about an
   appointment, not four. Answering writes a row per lead for that person (`calendar_reminder_responses`),
   which is what makes Acknowledge mean "I have dealt with this appointment" rather than "I have dealt
-  with the 30-day one" — and the 14-day, 2-day and 1-day reminders never come back afterwards.
+  with the 30-day one" — and the 14-day, 2-day and 1-day reminders never come back afterwards. Those
+  answers belong to the person, not to the share: un-sharing an event and sharing it again a week later
+  does not arrive already acknowledged.
 - The rule needs **no scheduler**: a lead is outstanding while
   `acknowledged_at IS NULL AND (snoozed_until IS NULL OR snoozed_until < CURDATE())`, so a lapsed snooze
   brings the reminder back by itself. `CURDATE()` is the floor and the clock: an appointment whose day has
@@ -680,15 +691,16 @@ status printed once above its rows:
   timezone cannot make one arrive a day early.
 - Whoever **created** an event today is not reminded of it today: writing an appointment is not a reason
   to be interrupted by a modal about it. Marking an event **done** silences it, and a deleted event takes
-  its reminders, and everybody's answers, with it.
+  its reminders, its share list, and everybody's answers, with it.
 - One poll feeds both the modal and the sidebar. `components/calendar/event-reminders.tsx` asks
   `GET /api/calendar/reminders` on mount, on every navigation, on focus, and every five minutes —
   day-grained data does not need a socket — and hands the same number to the shell, which draws it beside
   **Calendar** and on the folded rail's icon corner. `401` stops the poll; there is nothing to catch up on
   afterwards, because the answer is computed from rows every time it is asked for.
-- The **calendar is shared and scope-aware**: an event attached to a customer is visible to whoever may see
-  that customer, so a narrowed account is not interrupted about appointments it could not open, and an
-  event with no customer belongs to the whole team.
+- The two questions are answered by **two predicates, in one place** (`lib/data/calendar.ts`):
+  `calendarVisibleSql()` is what the grid, the day list and the dialog read (an administrator's is
+  `1 = 1`), and `calendarPersonalSql()` is the narrower one the reminder feed reads. They are written
+  once so the badge beside **Calendar** can never disagree with what is on the page.
 - Every change writes a line on the customer's **Updates** trail (`EVENT_ADDED`, `EVENT_UPDATED`,
   `EVENT_COMPLETED` / `EVENT_REOPENED`, `EVENT_DELETED`) in the same transaction as the change, so an
   appointment about an account is part of that record's history as well as the calendar's.
@@ -1287,7 +1299,7 @@ in the bell's panel on each browser that wants them.
 | `/documents/[id]` | One document's record: the file itself (PDF and images in place, otherwise a download), its facts (uploaded name, size, type, who filed it, expiry to the hour) and its description, with Edit and Download. `?updated=1` confirms a save; `?preview=1` lets an administrator look at a document marked for deletion |
 | `/documents/[id]/edit` | Edit the document's title, description and expiry. The file itself cannot be replaced — a different file is a different document |
 | `/documents/to-be-deleted` | **Administrators only**: review the documents marked for deletion — delete them permanently (row and file) or refuse the request — and see the most recent permanent deletions |
-| `/calendar` | The team's calendar: a month grid (`?month=`, `?day=`), the chosen day's events beside it, and add / edit / mark-done / delete in dialogs. Every event may be attached to a customer and one of its contacts, and carries up to four reminders (30, 14, 2 and 1 days before) that block the screen until they are acknowledged or snoozed. See [Calendar](#calendar) |
+| `/calendar` | Your calendar: a month grid (`?month=`, `?day=`), the chosen day's events beside it, and add / edit / mark-done / delete in dialogs. An event is **private** — visible to its author, to administrators and to whoever the author ticks under **Share with** — and only the author or an administrator may change it. Each event may be attached to a customer and one of its contacts, and carries up to four reminders (30, 14, 2 and 1 days before) that block the screen until they are acknowledged or snoozed. See [Calendar](#calendar) |
 | `/settings` | Settings hub: a styled card per area of reference data — Industries, **Customer statuses** and **Users** (administrators only) are live, **Customer access** (administrators only) sits with them, and Quote types, Quote catalogue and Assignment groups are badged **Coming soon** until their pages exist |
 | `/settings/industries` | The industry picklist: sort order, active flag, and how many live customers hold each value. Anyone can add one; only an administrator can change, switch off or remove one |
 | `/settings/customer-statuses` | The customer status picklist: code, name, the badge colour, sort order and how many live customers hold each value. Anyone can add one (colour included); only an administrator can change, switch off or remove one |
@@ -1300,7 +1312,7 @@ in the bell's panel on each browser that wants them.
 | `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me` | JSON endpoints |
 | `GET /api/reports/export` | The report as a CSV download (`Content-Disposition: attachment`), every matching row up to 50,000 |
 | `GET /api/documents/[id]/file` | A stored customer document — the only way to the bytes. Re-checks the session and the customer's scope, serves PDF/images/plain text inline and everything else as an attachment, with `nosniff` and `default-src 'none'; sandbox`. `?download=1` forces the download; `?preview=1` is an administrator looking at a document marked for deletion |
-| `GET /api/calendar/reminders` | The reminders this person owes an answer to today: `{ today, dueCount, reminders }`, computed from rows on every request (`cache-control: no-store`, `401` when signed out). The modal and the sidebar's **Calendar** badge both read this one answer — see [Calendar](#calendar) |
+| `GET /api/calendar/reminders` | The reminders this person owes an answer to today: `{ today, dueCount, reminders }`, computed from rows on every request (`cache-control: no-store`, `401` when signed out). Narrower than the calendar itself — their own events and the ones shared with them, an administrator included — so the badge always matches what they can act on. The modal and the sidebar's **Calendar** badge both read this one answer — see [Calendar](#calendar) |
 
 Every route except `/login` and `POST /api/auth/login` requires a valid session.
 
@@ -1514,6 +1526,7 @@ does to the folder.
 | `npm run db:migrate-customer-duplicates` | Idempotently add the two indexes the duplicate lookup reads — `customers.name` (deliberately **not** unique: the Vtiger import has real same-name accounts at different postcodes) and `customers.email` (reads `scripts/sql/022_customer_duplicate_index.sql`). No row is rewritten |
 | `npm run db:migrate-campaign-templates` | Idempotently create `email_campaign_templates` — the reusable campaign subject, preheader, body and plain text, with no audience, no status and no report behind them (reads `scripts/sql/023_email_campaign_templates.sql`). Touches no existing row, and because a campaign stores its own copy of the words the table can be emptied without changing a single mailing. **Run it before deploying the code**: the composer and the templates screen select from it on render |
 | `npm run db:migrate-calendar` | Idempotently create the calendar — `calendar_events` (one dated event, optionally attached to a customer and one of its contacts), `calendar_event_reminders` (the 30 / 14 / 2 / 1-day leads ticked for it) and `calendar_reminder_responses` (one person's acknowledge or snooze per event per lead) (reads `scripts/sql/024_calendar_events.sql`). Creates three tables and touches no existing row, so it is safe on a live database. **Run it before deploying the code**: `/calendar` and the reminder endpoint select from them on render |
+| `npm run db:migrate-calendar-shares` | Idempotently create `calendar_event_shares` — the people an event's author has shared it with, one row per person, the author never in it (reads `scripts/sql/025_calendar_event_shares.sql`). Touches no existing row and creates no share, so running it changes nothing anybody can see — but **run it before deploying the code**: `/calendar` and the reminder endpoint select from it on render, and until it exists an event is visible to its author and to administrators alone |
 | `npm run db:check-duplicates` | Print the suspected duplicate groups from the database with the same rules the screen and the form use: tier counts, then Tier A (`--all` for every tier, `--tier=B\|C\|D\|E`, `--json`). Exits 1 while any Tier A group exists, because that is what the create form blocks on — see [Duplicate customers](#duplicate-customers) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |

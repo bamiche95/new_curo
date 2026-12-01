@@ -24,12 +24,27 @@
  * not re-blocked on the next navigation — while an appointment that comes due later in the same
  * day still asks, and everything asks again tomorrow. Nothing is written to the database on
  * close: only Acknowledge and Snooze are answers.
+ *
+ * COUNTED IS NOT ALWAYS INTERRUPTED
+ *
+ * The badge and the modal read one list but do not read it the same way. An appointment this
+ * person added *today* is in the count — it is genuinely outstanding, and a freshly written
+ * meeting is the last thing the sidebar should hide — and is left out of the modal until
+ * tomorrow, because the person who just typed it in does not need to be asked about it.
+ *
+ * AND IT ASKS AGAIN AS SOON AS SOMETHING CHANGES
+ *
+ * Five minutes is fine for noticing a laptop that woke up, and nowhere near fine for the badge
+ * after somebody has just ticked an appointment off. A calendar write fires `CALENDAR_CHANGED`
+ * (`lib/calendar-changed`) and this poll answers it immediately, using the polling in flight if
+ * there is one rather than starting a second.
  */
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ReminderDialog } from '@/components/calendar/reminder-dialog';
 import { answerCalendarReminderAction } from '@/lib/calendar-actions';
+import { CALENDAR_CHANGED } from '@/lib/calendar-changed';
 import type { CalendarReminder, CalendarReminderFeed } from '@/lib/data/types';
 
 /**
@@ -107,6 +122,13 @@ export function EventReminders({ onCountChange }: { onCountChange?: (total: numb
   }, [onCountChange]);
 
   /**
+   * The poll's own `tick`, in a ref so that a write elsewhere on the screen can ask for a fresh
+   * count without restarting the poll. The `pathname` effect below is the only thing that ever
+   * assigns it, and it blanks it on the way out so a late signal cannot reach a dead poll.
+   */
+  const refresh = useRef<() => void>(() => {});
+
+  /**
    * The number goes out here rather than from inside a state updater: an updater can run twice
    * in development, and a parent's setter is not something to call twice.
    */
@@ -116,7 +138,8 @@ export function EventReminders({ onCountChange }: { onCountChange?: (total: numb
 
   /**
    * The poll. `pathname` is a dependency on purpose: following a link is exactly the moment a
-   * person has reason to expect the answer to be current.
+   * person has reason to expect the answer to be current. Its `tick` is published on `refresh`
+   * so that a calendar write elsewhere can reuse this very one, guards and all.
    */
   useEffect(() => {
     let stopped = false;
@@ -151,6 +174,8 @@ export function EventReminders({ onCountChange }: { onCountChange?: (total: numb
       }
     };
 
+    refresh.current = tick;
+
     void tick();
     const timer = window.setInterval(() => void tick(), POLL_MS);
 
@@ -162,11 +187,24 @@ export function EventReminders({ onCountChange }: { onCountChange?: (total: numb
 
     return () => {
       stopped = true;
+      refresh.current = () => {};
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('focus', wake);
     };
   }, [pathname]);
+
+  /**
+   * A calendar write — ticked off, put back, added, edited, deleted — changes what is
+   * outstanding. This is the whole of the "at once": the badge stops being a five-minute-old
+   * number the moment somebody acts on the thing it is counting.
+   */
+  useEffect(() => {
+    const recount = () => refresh.current();
+
+    window.addEventListener(CALENDAR_CHANGED, recount);
+    return () => window.removeEventListener(CALENDAR_CHANGED, recount);
+  }, []);
 
   /** Records one answer, then takes the row out of the list without waiting for a poll. */
   const answer = useCallback(
@@ -191,7 +229,11 @@ export function EventReminders({ onCountChange }: { onCountChange?: (total: numb
 
     const next: Dismissed = {
       day: feed.today,
-      ids: feed.reminders.map((reminder) => reminder.eventId),
+      // Only what was actually on the screen: an appointment this person added today was never
+      // in the dialog, so it has not been waved away either.
+      ids: feed.reminders
+        .filter((reminder) => !reminder.createdToday)
+        .map((reminder) => reminder.eventId),
     };
     writeDismissed(next);
     setDismissed(next);
@@ -199,10 +241,16 @@ export function EventReminders({ onCountChange }: { onCountChange?: (total: numb
 
   if (!feed) return null;
 
+  /**
+   * What still has something to say today: everything outstanding, minus an appointment this
+   * person added today — counted by the badge, but not raised with them until tomorrow.
+   */
+  const asking: CalendarReminder[] = feed.reminders.filter((reminder) => !reminder.createdToday);
+
   const visible: CalendarReminder[] =
     dismissed.day === feed.today
-      ? feed.reminders.filter((reminder) => !dismissed.ids.includes(reminder.eventId))
-      : feed.reminders;
+      ? asking.filter((reminder) => !dismissed.ids.includes(reminder.eventId))
+      : asking;
 
   if (visible.length === 0) return null;
 

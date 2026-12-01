@@ -7,13 +7,16 @@
  *     `HH:MM`, so no date passes through a `Date` on the way to the browser and nothing can
  *     shift by a timezone (see `lib/calendar-days.ts`). "Today" is always the server's
  *     `CURDATE()`, for the same reason.
- *   * The calendar is shared, and narrowed exactly as far as customers are. An event with a
- *     customer is visible to whoever may see that customer; an event with none is a note for
- *     the team and belongs to everybody. A restriction therefore hides customer appointments
- *     from an account that could not open those customers anyway, and never hides the
- *     calendar itself.
- *   * Every write re-checks the session and the customer here rather than trusting the
- *     caller, because a Server Action is reachable by direct POST.
+ *   * An event is private to the person who wrote it. Exactly three people see it: its author,
+ *     an administrator, and anybody the author shared it with (`calendar_event_shares`).
+ *     Nothing else widens that — a customer's scope used to decide who saw an appointment,
+ *     which put everybody's appointments on everybody's screen, and it no longer does. The
+ *     *reminders* are narrower still: they are per person, so an administrator who may read
+ *     every calendar is still not interrupted about anybody else's events.
+ *   * Only the author, or an administrator, may change an event. A colleague it was shared
+ *     with can read it and answer its reminder, and that is all.
+ *   * Every write re-checks the session and the author here rather than trusting the caller,
+ *     because a Server Action is reachable by direct POST.
  *
  * Reminders are the third part of the feature and live in `lib/calendar-reminders.ts`: they
  * read the same tables, but the question they answer ("what is this person owed an answer to
@@ -26,9 +29,9 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { verifySession, type AuthUser } from '@/lib/auth/dal';
 import { REMINDER_LEADS, dayKeyOf, dayLabel, parseDayKey } from '@/lib/calendar-days';
-import { customerAccessError, customerScopeOf } from '@/lib/customer-scope';
+import { customerAccessError } from '@/lib/customer-scope';
 import { queryOne, queryRows, runOn, withTransaction } from '@/lib/db';
-import type { CalendarContactOption, CalendarEventItem } from '@/lib/data/types';
+import type { CalendarContactOption, CalendarEventItem, CalendarSharee } from '@/lib/data/types';
 
 /** A title is a line, not a paragraph. */
 const TITLE_MAX = 160;
@@ -36,8 +39,11 @@ const TITLE_MAX = 160;
 /** The notes are a paragraph, not an essay. */
 const NOTES_MAX = 2000;
 
-/** One event as it is read, before its leads are joined on. */
-type EventRow = Omit<CalendarEventItem, 'reminder_leads'>;
+/** What a colleague is told when they try to change somebody else's event. */
+const NOT_YOURS = 'Only the person who added this event, or an administrator, can change it.';
+
+/** One event as it is read, before its leads and shares are joined on. */
+type EventRow = Omit<CalendarEventItem, 'reminder_leads' | 'shared_with' | 'can_edit'>;
 
 /**
  * The columns every read of an event shares, with its customer, contact and author.
@@ -61,15 +67,44 @@ const EVENT_JOINS = `LEFT JOIN customers cu ON cu.id = e.customer_id
 const placeholders = (values: unknown[]) => values.map(() => '?').join(', ');
 
 /**
- * The clause that decides which events this reader sees, as SQL plus its bound values.
- *
- * Unrestricted users get `1 = 1`, so their statements stay a plain date range.
+ * The clause that decides which events this reader is personally involved in, as SQL plus its
+ * bound values: their own, and the ones shared with them.
  */
-function visibilityOf(user: AuthUser): { sql: string; params: string[] } {
-  const scope = customerScopeOf(user, 'cu');
-  return scope
-    ? { sql: `(e.customer_id IS NULL OR ${scope.sql})`, params: scope.params }
-    : { sql: '1 = 1', params: [] };
+function ownOrSharedSql(user: AuthUser): { sql: string; params: string[] } {
+  return {
+    sql: `(e.created_by = ?
+            OR EXISTS (SELECT 1 FROM calendar_event_shares s
+                        WHERE s.event_id = e.id AND s.user_id = ?))`,
+    params: [user.id, user.id],
+  };
+}
+
+/**
+ * Which events this reader may open.
+ *
+ * An administrator sees every event — that is what makes the flag useful, and it is read-only
+ * power over somebody else's event unless they wrote it. Everybody else sees their own and the
+ * ones shared with them, and nothing more: the calendar is no longer widened by a customer's
+ * scope, so an appointment about an account is no longer on every colleague's screen.
+ *
+ * An administrator's clause is `1 = 1`, so their statement stays a plain date range.
+ */
+export function calendarVisibleSql(user: AuthUser): { sql: string; params: string[] } {
+  return user.isAdmin ? { sql: '1 = 1', params: [] } : ownOrSharedSql(user);
+}
+
+/**
+ * Which events this reader is owed an answer to.
+ *
+ * Always the narrow clause, administrators included: being able to read every calendar is not
+ * a reason to be interrupted about appointments that are somebody else's, and answering one
+ * would write a row of the reader's own against an event they do not own.
+ *
+ * Exported because the reminder feed asks this question in its own statement — the one place
+ * the calendar's two questions are allowed to share a definition rather than restate it.
+ */
+export function calendarPersonalSql(user: AuthUser): { sql: string; params: string[] } {
+  return ownOrSharedSql(user);
 }
 
 /** The server's own day, `YYYY-MM-DD` — never the browser's. */
@@ -84,24 +119,56 @@ export async function serverToday(): Promise<string> {
   return row?.today ?? dayKeyOf(new Date()) ?? '1970-01-01';
 }
 
-/** Attaches each event's leads, in one extra query rather than one per event. */
-async function withLeads(rows: EventRow[]): Promise<CalendarEventItem[]> {
+/**
+ * Joins each event's leads and share list on, in two extra queries rather than two per event,
+ * and works out whether the reader may change it.
+ *
+ * `can_edit` is decided here, once, and travels with the row: the dialog draws its buttons from
+ * it and every write path re-checks it, so the two cannot disagree about who owns an event. A
+ * `created_by` that has since been emptied belongs to nobody, and nobody may edit it but an
+ * administrator.
+ */
+async function hydrate(rows: EventRow[], user: AuthUser): Promise<CalendarEventItem[]> {
   if (rows.length === 0) return [];
+
+  const ids = rows.map((row) => row.id);
 
   const leadRows = await queryRows<{ event_id: string; lead_days: number }>(
     `SELECT event_id, lead_days
        FROM calendar_event_reminders
-      WHERE event_id IN (${placeholders(rows)})
+      WHERE event_id IN (${placeholders(ids)})
       ORDER BY lead_days DESC`,
-    rows.map((row) => row.id)
+    ids
   );
 
-  const byEvent = new Map<string, number[]>();
+  const shareRows = await queryRows<{ event_id: string; id: string; name: string }>(
+    `SELECT s.event_id, u.id, u.name
+       FROM calendar_event_shares s
+       JOIN users u ON u.id = s.user_id
+      WHERE s.event_id IN (${placeholders(ids)})
+      ORDER BY u.name ASC`,
+    ids
+  );
+
+  const leads = new Map<string, number[]>();
   for (const lead of leadRows) {
-    byEvent.set(lead.event_id, [...(byEvent.get(lead.event_id) ?? []), Number(lead.lead_days)]);
+    leads.set(lead.event_id, [...(leads.get(lead.event_id) ?? []), Number(lead.lead_days)]);
   }
 
-  return rows.map((row) => ({ ...row, reminder_leads: byEvent.get(row.id) ?? [] }));
+  const shares = new Map<string, CalendarSharee[]>();
+  for (const share of shareRows) {
+    shares.set(share.event_id, [
+      ...(shares.get(share.event_id) ?? []),
+      { id: share.id, name: share.name },
+    ]);
+  }
+
+  return rows.map((row) => ({
+    ...row,
+    reminder_leads: leads.get(row.id) ?? [],
+    shared_with: shares.get(row.id) ?? [],
+    can_edit: user.isAdmin || row.created_by === user.id,
+  }));
 }
 
 /**
@@ -116,43 +183,51 @@ export async function listCalendarEvents(from: string, to: string): Promise<Cale
   const end = parseDayKey(to);
   if (!start || !end) return [];
 
-  const visibility = visibilityOf(user);
+  const visible = calendarVisibleSql(user);
 
   const rows = await queryRows<EventRow>(
     `SELECT ${EVENT_COLUMNS}
        FROM calendar_events e
        ${EVENT_JOINS}
       WHERE e.starts_on BETWEEN ? AND ?
-        AND ${visibility.sql}
+        AND ${visible.sql}
       ORDER BY e.starts_on ASC, (e.start_time IS NULL) ASC, e.start_time ASC, e.title ASC`,
-    [start, end, ...visibility.params]
+    [start, end, ...visible.params]
   );
 
-  return withLeads(rows);
+  return hydrate(rows, user);
 }
 
 /**
  * One event this reader may see, or `null`.
  *
- * Write paths go through this first: an id can arrive from a form nobody offered, and a
- * hidden customer's appointment must read as missing rather than be silently editable.
+ * Write paths go through this first: an id can arrive from a form nobody offered, and an event
+ * that was never shared with this person must read as missing rather than be silently editable.
+ *
+ * `personal` asks the narrower question — "is this one mine, or one shared with me?" — and is
+ * what a reminder uses. An administrator may open everybody's event, but only their own
+ * reminders are theirs to answer.
  */
-export async function getCalendarEvent(eventId: string): Promise<CalendarEventItem | null> {
+export async function getCalendarEvent(
+  eventId: string,
+  options: { personal?: boolean } = {}
+): Promise<CalendarEventItem | null> {
   const user = await verifySession();
   if (!eventId) return null;
 
-  const visibility = visibilityOf(user);
+  const visible = options.personal ? calendarPersonalSql(user) : calendarVisibleSql(user);
 
-  const rows = await withLeads(
+  const rows = await hydrate(
     await queryRows<EventRow>(
       `SELECT ${EVENT_COLUMNS}
          FROM calendar_events e
          ${EVENT_JOINS}
         WHERE e.id = ?
-          AND ${visibility.sql}
+          AND ${visible.sql}
         LIMIT 1`,
-      [eventId, ...visibility.params]
-    )
+      [eventId, ...visible.params]
+    ),
+    user
   );
 
   return rows[0] ?? null;
@@ -179,6 +254,22 @@ export async function listCustomerContactOptions(
   );
 }
 
+/**
+ * Everyone an event may be shared with: every colleague but the reader, by name.
+ *
+ * All of them, not just the readers of one event, because sharing is the act of widening who
+ * reads it. The reader is left out because sharing with yourself is redundant — being the
+ * author already means seeing it — and the data layer would drop it anyway.
+ */
+export async function listCalendarColleagues(): Promise<CalendarSharee[]> {
+  const user = await verifySession();
+
+  return queryRows<CalendarSharee>(
+    'SELECT id, name FROM users WHERE id <> ? ORDER BY name ASC',
+    [user.id]
+  );
+}
+
 /** What the event form submits, straight off its own fields. */
 export type CalendarEventInput = {
   title: string;
@@ -193,6 +284,8 @@ export type CalendarEventInput = {
   contactId: string;
   /** The leads to fire, as ticked on the form. */
   leads: number[];
+  /** The colleagues to share it with, as ticked on the form. */
+  shareWith: string[];
 };
 
 /** What a write reports back to the form. */
@@ -212,8 +305,33 @@ type CheckedInput =
       customerId: string;
       contactId: string;
       leads: number[];
+      /** The colleagues to share it with: existing users, deduped, never the author. */
+      shareWith: string[];
     }
   | { ok: false; error: string; field?: string };
+
+/**
+ * The share list, narrowed to colleagues who exist — with the author dropped from it.
+ *
+ * Naming yourself is not an error, just redundant: being the author already means seeing the
+ * event, and a row saying so would have to be kept in step with `created_by` forever. An id
+ * nobody answers to is dropped rather than refused, because a colleague deleted between the
+ * page being drawn and the form being submitted would otherwise block the save outright.
+ */
+async function checkSharees(user: AuthUser, submitted: string[]): Promise<string[]> {
+  const wanted = [...new Set((submitted ?? []).map((id) => String(id ?? '').trim()))].filter(
+    (id) => id !== '' && id !== user.id
+  );
+  if (wanted.length === 0) return [];
+
+  const known = await queryRows<{ id: string }>(
+    `SELECT id FROM users WHERE id IN (${placeholders(wanted)})`,
+    wanted
+  );
+
+  const exists = new Set(known.map((row) => row.id));
+  return wanted.filter((id) => exists.has(id));
+}
 
 /**
  * The form, checked once for both the create and the edit path.
@@ -221,8 +339,9 @@ type CheckedInput =
  * Everything is re-derived from the raw strings: a title is trimmed and measured, a day has
  * to be a real day, a time has to be a real time, the customer has to be one this reader may
  * touch, the contact has to belong to that customer (a contact from another account would
- * put the appointment on the wrong record), and the leads are narrowed to the four the app
- * offers — a hand-made POST cannot invent a lead of 0 days and have it fire on the day.
+ * put the appointment on the wrong record), the leads are narrowed to the four the app
+ * offers — a hand-made POST cannot invent a lead of 0 days and have it fire on the day — and
+ * the share list is narrowed to colleagues who exist.
  */
 async function checkEventInput(user: AuthUser, input: CalendarEventInput): Promise<CheckedInput> {
   const title = String(input.title ?? '').trim();
@@ -272,7 +391,9 @@ async function checkEventInput(user: AuthUser, input: CalendarEventInput): Promi
     .filter((lead) => allowed.has(lead))
     .sort((a, b) => b - a);
 
-  return { ok: true, title, notes, startsOn, startTime, customerId, contactId, leads };
+  const shareWith = await checkSharees(user, input.shareWith);
+
+  return { ok: true, title, notes, startsOn, startTime, customerId, contactId, leads, shareWith };
 }
 
 /**
@@ -307,6 +428,34 @@ async function replaceLeads(
   );
 }
 
+/**
+ * Replaces an event's share list with the set the form just sent.
+ *
+ * Delete then insert, for the same reason `replaceLeads` is written that way: there are only a
+ * handful of rows, and the statement that survives is the one that is obvious.
+ *
+ * A reminder answer is deliberately untouched. It belongs to the person who gave it, not to the
+ * share, so un-sharing an event and sharing it again a week later does not arrive already
+ * acknowledged to the colleague who had dealt with it.
+ */
+async function replaceShares(
+  connection: PoolConnection,
+  eventId: string,
+  sharees: string[],
+  sharedBy: string
+): Promise<void> {
+  await runOn(connection, `DELETE FROM calendar_event_shares WHERE event_id = ?`, [eventId]);
+
+  if (sharees.length > 0) {
+    await runOn(
+      connection,
+      `INSERT INTO calendar_event_shares (event_id, user_id, shared_by)
+       VALUES ${sharees.map(() => '(?, ?, ?)').join(', ')}`,
+      sharees.flatMap((userId) => [eventId, userId, sharedBy])
+    );
+  }
+}
+
 /** One line for the customer's trail, in the same transaction as the change itself. */
 async function writeEventActivity(
   connection: PoolConnection,
@@ -330,7 +479,7 @@ async function writeEventActivity(
   );
 }
 
-/** Creates an event and the leads that fire for it. */
+/** Creates an event, the leads that fire for it, and the people it is shared with. */
 export async function createCalendarEvent(
   input: CalendarEventInput
 ): Promise<CalendarWriteResult> {
@@ -362,6 +511,7 @@ export async function createCalendarEvent(
     );
 
     await replaceLeads(connection, id, checked.leads);
+    await replaceShares(connection, id, checked.shareWith, user.id);
 
     await writeEventActivity(connection, {
       customerId,
@@ -378,6 +528,9 @@ export async function createCalendarEvent(
 /**
  * Saves the editable fields of an event. Its status is left alone: ticking an event off is
  * its own action (`setCalendarEventStatus`), so a save can never quietly finish one.
+ *
+ * Only the author or an administrator gets this far — a colleague the event was shared with can
+ * read it, and this is the path that would let them rewrite it.
  */
 export async function updateCalendarEvent(
   eventId: string,
@@ -387,6 +540,7 @@ export async function updateCalendarEvent(
 
   const existing = await getCalendarEvent(eventId);
   if (!existing) return { ok: false, error: 'That event is no longer available.' };
+  if (!existing.can_edit) return { ok: false, error: NOT_YOURS };
 
   const checked = await checkEventInput(user, input);
   if (!checked.ok) return checked;
@@ -413,6 +567,7 @@ export async function updateCalendarEvent(
     );
 
     await replaceLeads(connection, eventId, checked.leads);
+    await replaceShares(connection, eventId, checked.shareWith, user.id);
 
     // The trail follows the appointment: a moved event is recorded on both customers, so
     // neither record silently loses it.
@@ -430,7 +585,7 @@ export async function updateCalendarEvent(
   return { ok: true, id: eventId, customerId };
 }
 
-/** Ticks an event off, or puts it back on the calendar. */
+/** Ticks an event off, or puts it back on the calendar. Authors and administrators only. */
 export async function setCalendarEventStatus(
   eventId: string,
   done: boolean
@@ -439,6 +594,7 @@ export async function setCalendarEventStatus(
 
   const existing = await getCalendarEvent(eventId);
   if (!existing) return { ok: false, error: 'That event is no longer available.' };
+  if (!existing.can_edit) return { ok: false, error: NOT_YOURS };
 
   await withTransaction(async (connection) => {
     await runOn(
@@ -461,12 +617,13 @@ export async function setCalendarEventStatus(
   return { ok: true, id: eventId, customerId: existing.customer_id };
 }
 
-/** Removes an event. Its leads and everybody's answers go with it. */
+/** Removes an event. Its leads, shares and everybody's answers go with it. */
 export async function deleteCalendarEvent(eventId: string): Promise<CalendarWriteResult> {
   const user = await verifySession();
 
   const existing = await getCalendarEvent(eventId);
   if (!existing) return { ok: false, error: 'That event is no longer available.' };
+  if (!existing.can_edit) return { ok: false, error: NOT_YOURS };
 
   await withTransaction(async (connection) => {
     await runOn(connection, `DELETE FROM calendar_events WHERE id = ?`, [eventId]);

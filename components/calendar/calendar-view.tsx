@@ -18,7 +18,7 @@ import {
   type DayKey,
   type MonthKey,
 } from '@/lib/calendar-days';
-import type { CalendarEventItem } from '@/lib/data/types';
+import type { CalendarEventItem, CalendarSharee } from '@/lib/data/types';
 
 /** Which dialog is open, and on what. */
 type Open =
@@ -35,20 +35,27 @@ type Open =
  * things worth more than it: the day is in the URL (`?month=…&day=…`), so it can be linked to
  * — which is exactly what a reminder does — reloading keeps the day in view, and the grid and
  * the list can never disagree about which day they are describing.
+ *
+ * Everything here is already the reader's to see: the query narrowed the list before it
+ * arrived. The one thing this component still has to decide is *who may change an event*, and
+ * that answer travels on the row (`can_edit`) rather than being worked out again here.
  */
 export function CalendarView({
   month,
   day,
   today,
   events,
+  colleagues,
 }: {
   month: MonthKey;
   /** The day whose list is open; always inside `month`. */
   day: DayKey;
   /** The server's day. */
   today: DayKey;
-  /** Every event in the six weeks the grid draws. */
+  /** Every event in the six weeks the grid draws: the reader's own, and those shared with them. */
   events: CalendarEventItem[];
+  /** Every colleague an event may be shared with. */
+  colleagues: CalendarSharee[];
 }) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
@@ -74,8 +81,8 @@ export function CalendarView({
             {monthLabel(month)}
           </h1>
           <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            The whole team&apos;s calendar. Attach an event to a customer when it is about one, and it
-            appears on their record&apos;s activity as well as here.
+            Your calendar. An event is visible to you and to whoever you share it with — and to
+            administrators, who may read every calendar but are only reminded of their own.
           </p>
         </div>
 
@@ -167,7 +174,13 @@ export function CalendarView({
       </div>
 
       {open?.kind === 'new' ? (
-        <EventDialog event={null} defaultDay={day} today={today} onClose={() => setOpen(null)} />
+        <EventDialog
+          event={null}
+          colleagues={colleagues}
+          defaultDay={day}
+          today={today}
+          onClose={() => setOpen(null)}
+        />
       ) : null}
 
       {open?.kind === 'detail' && detail ? (
@@ -184,6 +197,7 @@ export function CalendarView({
         <EventDialog
           key={`edit-${detail.id}`}
           event={detail}
+          colleagues={colleagues}
           defaultDay={day}
           today={today}
           onClose={() => setOpen(null)}
