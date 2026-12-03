@@ -4,7 +4,7 @@
  * A report is "some rows, some of their fields, some of their neighbours'" — so every
  * column a report can show, filter, group or sort by is described once, here, as a named
  * SQL expression, and every kind of row it can be built from is described once as a
- * **module** (`customers`, `contacts`, `quotes`, `users`). The SQL builder
+ * **module** (`customers`, `contacts`, `quotes`, `documents`, `users`). The SQL builder
  * (`lib/report-sql.ts`) never invents a column name: it only ever emits expressions it
  * finds in this registry, which is what keeps the builder free of injection (a field key
  * from the URL is a key into a map, never a fragment of SQL).
@@ -23,7 +23,7 @@
 
 import { QUOTE_STATUSES } from '@/lib/quote-query';
 
-export type ReportSourceKey = 'customers' | 'contacts' | 'quotes' | 'users';
+export type ReportSourceKey = 'customers' | 'contacts' | 'quotes' | 'documents' | 'users';
 
 /** The older name for a source key: `/reports?entity=…` links still say `entity`. */
 export type ReportEntity = ReportSourceKey;
@@ -66,6 +66,11 @@ export type ReportOperator =
   | 'last_month'
   | 'this_year'
   | 'last_days'
+  /**
+   * The forward-looking twin of `last_days`: a document expiring on Friday is the question a
+   * report about documents is usually asked, and nothing before this could ask it.
+   */
+  | 'next_days'
   // lookup
   | 'any_of'
   | 'none_of'
@@ -127,6 +132,7 @@ export const REPORT_OPERATORS: Record<
   last_month: { label: 'last month', values: 0 },
   this_year: { label: 'this year', values: 0 },
   last_days: { label: 'in the last', values: 'days' },
+  next_days: { label: 'in the next', values: 'days' },
   any_of: { label: 'is any of', values: 0, list: true },
   none_of: { label: 'is none of', values: 0, list: true },
   is_empty: { label: 'is empty', values: 0 },
@@ -173,6 +179,7 @@ const DATE_OPERATORS: ReportOperator[] = [
   'last_month',
   'this_year',
   'last_days',
+  'next_days',
   'is_empty',
   'is_not_empty',
 ];
@@ -578,6 +585,63 @@ const REPORT_FIELD_LIST: ReportField[] = [
     expression: '(q.contact_id IS NOT NULL)',
   },
 
+  /* --------------------------------------------------------------- documents */
+  /*
+   * A document belongs to a customer and to whoever uploaded it, and nothing else: there is no
+   * contact, no line items and no status — the expiry is the field that matters, because it is
+   * what the reminder and the dashboard count.
+   *
+   * The uploader is joined as `doc_creator`, not `creator`: `QUOTE_SUPPORT` already owns
+   * `creator` for a quote's author, and a customers report can carry quotes *and* documents at
+   * once, so two `LEFT JOIN users creator` lines would collide.
+   */
+  {
+    key: 'document.title',
+    label: 'Title',
+    // The reader's own words, or the file's name when nobody gave it a title — which is exactly
+    // what the documents table and the expiry dialog show.
+    type: 'text',
+    expression: "COALESCE(NULLIF(TRIM(d.title), ''), d.original_name)",
+    defaultVisible: true,
+  },
+  {
+    key: 'document.original_name',
+    label: 'File name',
+    type: 'text',
+    expression: 'd.original_name',
+  },
+  { key: 'document.type', label: 'Type', type: 'text', expression: 'd.document_type', defaultVisible: true },
+  { key: 'document.description', label: 'Description', type: 'text', expression: 'd.description' },
+  {
+    key: 'document.size',
+    label: 'Size',
+    type: 'number',
+    expression: 'd.file_size',
+    emptyLabel: 'An external link',
+  },
+  {
+    key: 'document.expiry',
+    label: 'Expiry',
+    type: 'datetime',
+    expression: 'd.document_expiry_date',
+    emptyLabel: 'Does not expire',
+    defaultVisible: true,
+  },
+  {
+    key: 'document.expired',
+    label: 'Expired',
+    type: 'bool',
+    expression: '(d.document_expiry_date IS NOT NULL AND d.document_expiry_date < NOW())',
+  },
+  { key: 'document.uploaded_by', label: 'Uploaded by', type: 'text', expression: 'doc_creator.name' },
+  {
+    key: 'document.uploaded_at',
+    label: 'Uploaded',
+    type: 'datetime',
+    expression: 'd.created_at',
+    defaultVisible: true,
+  },
+
   /* ------------------------------------------------------------------- users */
   { key: 'user.name', label: 'Name', type: 'text', expression: 'u.name', defaultVisible: true },
   { key: 'user.email', label: 'Email', type: 'text', expression: 'u.email', defaultVisible: true },
@@ -771,6 +835,14 @@ const QUOTE_SUPPORT = [
 ];
 
 /**
+ * A document's uploader, under an alias of its own.
+ *
+ * `creator` belongs to a quote's author, and a customers report can carry quotes and documents
+ * together — two `LEFT JOIN users creator` lines would be the same alias twice.
+ */
+const DOCUMENT_SUPPORT = ['LEFT JOIN users doc_creator ON doc_creator.id = d.created_by'];
+
+/**
  * Which modules can meet, and how.
  *
  * A link is stored once, in the direction it is written (a contact's customer, a
@@ -788,6 +860,7 @@ const REPORT_LINKS: Record<ReportSourceKey, Partial<Record<ReportSourceKey, Repo
   customers: {
     contacts: { on: 'ct.customer_id = cu.id', repeats: true },
     quotes: { on: 'q.customer_id = cu.id', repeats: true },
+    documents: { on: 'd.customer_id = cu.id', repeats: true },
   },
   contacts: {
     customers: { on: 'cu.id = ct.customer_id', repeats: false },
@@ -796,6 +869,9 @@ const REPORT_LINKS: Record<ReportSourceKey, Partial<Record<ReportSourceKey, Repo
   quotes: {
     customers: { on: 'cu.id = q.customer_id', repeats: false },
     contacts: { on: 'ct.id = q.contact_id', repeats: false },
+  },
+  documents: {
+    customers: { on: 'cu.id = d.customer_id', repeats: false },
   },
   users: {},
 };
@@ -806,6 +882,7 @@ const REPORT_LINKS: Record<ReportSourceKey, Partial<Record<ReportSourceKey, Repo
 const CUSTOMER_FIELD_KEYS = keysWithPrefix('customer.');
 const CONTACT_FIELD_KEYS = keysWithPrefix('contact.');
 const QUOTE_FIELD_KEYS = keysWithPrefix('quote.');
+const DOCUMENT_FIELD_KEYS = keysWithPrefix('document.');
 const USER_FIELD_KEYS = keysWithPrefix('user.');
 
 /** Every field key one module owns — derived from the key's own namespace. */
@@ -874,6 +951,29 @@ export const REPORT_MODULES: Record<ReportSourceKey, ReportModuleDef> = {
       { key: 'contacts', mode: 'first' },
     ],
   },
+  documents: {
+    key: 'documents',
+    label: 'Documents',
+    description: 'One row per document, with the customer it is filed under.',
+    rowLabel: 'document',
+    alias: 'd',
+    table: 'documents',
+    support: DOCUMENT_SUPPORT,
+    hidden: [
+      {
+        sql: 'd.delete_requested_at IS NULL',
+        flag: 'includeMarked',
+        label: 'documents marked for deletion',
+      },
+    ],
+    fields: DOCUMENT_FIELD_KEYS,
+    // Soonest expiry first, because a report on documents is nearly always asked about one that
+    // is about to run out. A document that never expires sorts first on `document.expiry` (a NULL
+    // is the smallest value MySQL has) — which is why the preset that matters filters those rows
+    // out rather than relying on the order to hide them.
+    defaultSort: 'document.expiry',
+    defaultSources: [{ key: 'customers', mode: 'first' }],
+  },
   users: {
     key: 'users',
     label: 'Users',
@@ -895,6 +995,7 @@ export const REPORT_MODULE_LIST: ReportModuleDef[] = [
   REPORT_MODULES.customers,
   REPORT_MODULES.contacts,
   REPORT_MODULES.quotes,
+  REPORT_MODULES.documents,
   REPORT_MODULES.users,
 ];
 

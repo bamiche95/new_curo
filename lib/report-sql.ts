@@ -187,6 +187,14 @@ function filterClause(
       return { sql: `YEAR(${expr}) = YEAR(CURDATE())`, params: [] };
     case 'last_days':
       return { sql: `DATE(${expr}) >= CURDATE() - INTERVAL ? DAY`, params: [Number(value)] };
+    // The other direction: today is the first day of the window, so a value due this afternoon is
+    // in it and one that ran out yesterday is not. `last_days` plus this is the whole window the
+    // expiry reminder watches.
+    case 'next_days':
+      return {
+        sql: `DATE(${expr}) BETWEEN CURDATE() AND CURDATE() + INTERVAL ? DAY`,
+        params: [Number(value)],
+      };
     case 'any_of':
       return values.length > 0
         ? { sql: `${expr} IN (${values.map(() => '?').join(', ')})`, params: values }

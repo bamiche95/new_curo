@@ -736,6 +736,10 @@ export function describeReportFilter(
     return `${field.label} in the last ${filter.values[0]} days`;
   }
 
+  if (filter.op === 'next_days') {
+    return `${field.label} in the next ${filter.values[0]} days`;
+  }
+
   return values ? `${field.label} ${spec.label} ${values}` : `${field.label} ${spec.label}`;
 }
 

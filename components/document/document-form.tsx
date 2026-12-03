@@ -1,9 +1,17 @@
 'use client';
 
-import { useActionState, useEffect, useState } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 
+import { useDocumentDrop } from '@/components/document/document-drop';
+import { CustomerPicker } from '@/components/customer-picker';
 import { uploadDocumentAction, updateDocumentAction, type DocumentFormState } from '@/lib/document-actions';
-import { DOCUMENT_ACCEPT, DOCUMENT_EXTENSION_LIST, DOCUMENT_MAX_BYTES, DOCUMENT_MAX_LABEL } from '@/lib/document-file';
+import {
+  DOCUMENT_ACCEPT,
+  DOCUMENT_EXTENSION_LIST,
+  DOCUMENT_MAX_BYTES,
+  DOCUMENT_MAX_LABEL,
+  documentTitleFromFile,
+} from '@/lib/document-file';
 import { formatBytes } from '@/lib/format';
 
 const initialState: DocumentFormState = {};
@@ -12,6 +20,11 @@ const labelClasses = 'block text-sm font-medium text-zinc-700 dark:text-zinc-300
 const hintClasses = 'mt-1 text-xs text-zinc-500 dark:text-zinc-400';
 const inputClasses = 'crm-input-control mt-1 w-full rounded-lg border px-3 py-2 text-sm outline-none transition';
 const errorInputClasses = 'border-red-400 dark:border-red-700';
+
+/** The sentence an oversized file gets — before it is sent, not after. */
+function tooLarge(bytes: number): string {
+  return `That file is larger than ${DOCUMENT_MAX_LABEL} (${formatBytes(bytes)}).`;
+}
 
 /** What the form starts from: a new document, or the one being edited. */
 export type DocumentFormValues = {
@@ -40,6 +53,8 @@ export function DocumentForm({
   documentId,
   values,
   file,
+  initialFile,
+  pickCustomer = false,
   from = '',
   onSuccess,
   onCancel,
@@ -52,6 +67,17 @@ export function DocumentForm({
   values: DocumentFormValues;
   /** Edit mode: the file already attached, shown read-only. */
   file?: { name: string | null; size: number | null; mimeType: string | null };
+  /**
+   * Create mode: a file that is already chosen — dropped on the page before the dialog
+   * opened. It is written into the file input, so it submits exactly like a picked one.
+   */
+  initialFile?: File | null;
+  /**
+   * Create mode without a customer (the documents index): ask for one. A document is
+   * always filed against an account, so the picker is part of the form rather than
+   * something the caller arranges.
+   */
+  pickCustomer?: boolean;
   /** The list the reader came from, so the save lands back on the right page. */
   from?: string;
   /** Called once the upload succeeded — the dialog closes itself with this. */
@@ -70,13 +96,68 @@ export function DocumentForm({
   // body limit (`next.config.ts`) never reaches the action at all, so the reader would see
   // Next's raw 413 instead of a sentence they can act on. Picking a file re-evaluates this,
   // which is also how the message clears.
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(
+    initialFile && initialFile.size > DOCUMENT_MAX_BYTES ? tooLarge(initialFile.size) : null
+  );
 
   // A rejected submit echoes what was typed; a cleared checkbox submits nothing at all,
   // so only the three text values come back and `neverExpires` keeps the reader's toggle.
   const title = state.values?.title ?? values.title;
   const description = state.values?.description ?? values.description;
   const expiry = state.values?.expiry ?? values.expiry;
+
+  /**
+   * A title derived from a dropped file has to reach an uncontrolled field, so the field
+   * is re-drawn with a new `key` and a new starting value. The ref reads what is actually
+   * typed — the field is never controlled, so a rejected submit still echoes the reader's
+   * text back through `state.values`.
+   */
+  const [titleSeed, setTitleSeed] = useState({ title, nonce: 0 });
+  const titleRef = useRef<HTMLInputElement>(null);
+
+  /** The file input, and the last file put into it, for the size hint beside it. */
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [chosen, setChosen] = useState<{ name: string; size: number } | null>(
+    initialFile ? { name: initialFile.name, size: initialFile.size } : null
+  );
+
+  /** Names the document from its file, but only when the reader has not named it. */
+  const adoptTitle = (picked: File) => {
+    if ((titleRef.current?.value.trim() ?? '') !== '') return;
+    setTitleSeed((seed) => ({ title: documentTitleFromFile(picked.name), nonce: seed.nonce + 1 }));
+  };
+
+  /**
+   * Puts one dropped file into the input, which is the only way a `FileList` can be
+   * written to (`input.files` cannot be edited in place, but it can be replaced). The
+   * submit path is unchanged: the form still posts a plain `file` field.
+   */
+  const acceptFile = (dropped: File) => {
+    const input = fileInputRef.current;
+    if (!input) return;
+
+    const carried = new DataTransfer();
+    carried.items.add(dropped);
+    input.files = carried.files;
+
+    setChosen({ name: dropped.name, size: dropped.size });
+    setFileError(dropped.size > DOCUMENT_MAX_BYTES ? tooLarge(dropped.size) : null);
+    adoptTitle(dropped);
+  };
+
+  const { dragging, dropProps } = useDocumentDrop(acceptFile, { enabled: mode === 'create' });
+
+  // A file dropped on the page before this dialog opened is already the choice: it goes
+  // into the input once, so the reader sees it and cancelling or submitting behaves the
+  // same as if they had picked it.
+  useEffect(() => {
+    const input = fileInputRef.current;
+    if (!initialFile || !input) return;
+
+    const carried = new DataTransfer();
+    carried.items.add(initialFile);
+    input.files = carried.files;
+  }, [initialFile]);
 
   // A successful save is the dialog's cue to close; the list behind it has already been
   // refreshed by the action's revalidation. The edit form redirects instead, so this is
@@ -87,7 +168,22 @@ export function DocumentForm({
 
   return (
     <form action={action} className="space-y-6">
-      {customerId ? <input type="hidden" name="customerId" value={customerId} /> : null}
+      {customerId ? (
+        <input type="hidden" name="customerId" value={customerId} />
+      ) : pickCustomer ? (
+        // The picker carries the value in its own hidden `customerId` field, so the form
+        // posts the same thing it does from a customer's tab.
+        <div>
+          <label className={labelClasses} htmlFor="customerId">
+            Customer
+            <span className="text-red-600 dark:text-red-400"> *</span>
+          </label>
+          <CustomerPicker initial={null} invalid={state.field === 'customerId'} />
+          <p className={hintClasses}>
+            The file is filed under this account and appears on its Documents tab straight away.
+          </p>
+        </div>
+      ) : null}
       {documentId ? <input type="hidden" name="documentId" value={documentId} /> : null}
       {from ? <input type="hidden" name="from" value={from} /> : null}
 
@@ -112,33 +208,53 @@ export function DocumentForm({
             File
             <span className="text-red-600 dark:text-red-400"> *</span>
           </label>
-          <input
-            id="file"
-            name="file"
-            type="file"
-            accept={DOCUMENT_ACCEPT}
-            required
-            onChange={(event) => {
-              const chosen = event.target.files?.[0];
-              setFileError(
-                chosen && chosen.size > DOCUMENT_MAX_BYTES
-                  ? `That file is larger than ${DOCUMENT_MAX_LABEL} (${formatBytes(chosen.size)}).`
-                  : null
-              );
-            }}
-            aria-invalid={state.field === 'file' || fileError ? true : undefined}
-            className={`mt-1 block w-full text-sm text-zinc-700 file:mr-3 file:rounded-lg file:border file:border-zinc-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-zinc-700 dark:text-zinc-300 dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-200 ${
-              state.field === 'file' || fileError ? errorInputClasses : ''
+          {/* The whole field takes a drop. A dropped file is written into the input
+              below, so what submits is exactly what the browser would have submitted. */}
+          <div
+            {...dropProps}
+            className={`mt-1 rounded-lg border-2 border-dashed px-3 py-3 transition ${
+              dragging
+                ? 'border-emerald-500 bg-emerald-50 dark:border-emerald-600 dark:bg-emerald-950/50'
+                : 'border-zinc-300 dark:border-zinc-700'
             }`}
-          />
+          >
+            <input
+              ref={fileInputRef}
+              id="file"
+              name="file"
+              type="file"
+              accept={DOCUMENT_ACCEPT}
+              required
+              onChange={(event) => {
+                const picked = event.target.files?.[0] ?? null;
+                setChosen(picked ? { name: picked.name, size: picked.size } : null);
+                setFileError(picked && picked.size > DOCUMENT_MAX_BYTES ? tooLarge(picked.size) : null);
+                if (picked) adoptTitle(picked);
+              }}
+              aria-invalid={state.field === 'file' || fileError ? true : undefined}
+              className={`block w-full text-sm text-zinc-700 file:mr-3 file:rounded-lg file:border file:border-zinc-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-zinc-700 dark:text-zinc-300 dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-200 ${
+                state.field === 'file' || fileError ? errorInputClasses : ''
+              }`}
+            />
+            <p className={hintClasses}>
+              {dragging
+                ? 'Let go to use this file.'
+                : `Drop a file here, or use the button above. Up to ${DOCUMENT_MAX_LABEL}.`}
+            </p>
+          </div>
+          {chosen ? (
+            <p className="mt-1 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+              {chosen.name} · {formatBytes(chosen.size)}
+            </p>
+          ) : null}
           {fileError ? (
             <p role="alert" className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
               {fileError}
             </p>
           ) : null}
           <p className={hintClasses}>
-            Up to {DOCUMENT_MAX_LABEL}. {DOCUMENT_EXTENSION_LIST}. The file is stored privately and is only served
-            to people who can see this customer.
+            {DOCUMENT_EXTENSION_LIST}. The file is stored privately and is only served to people who can
+            see this customer.
           </p>
         </div>
       ) : file ? (
@@ -157,10 +273,12 @@ export function DocumentForm({
             <span className="text-red-600 dark:text-red-400"> *</span>
           </label>
           <input
+            key={titleSeed.nonce}
+            ref={titleRef}
             id="title"
             name="title"
             type="text"
-            defaultValue={title}
+            defaultValue={state.values?.title ?? titleSeed.title}
             maxLength={120}
             required
             aria-invalid={state.field === 'title' || undefined}

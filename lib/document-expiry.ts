@@ -84,8 +84,18 @@ export type ExpiryState = {
   expired: boolean;
 };
 
-/** Anything inside this window reads as "expiring soon". */
-const SOON_MS = 30 * 86_400_000;
+/*
+ * How many days either side of an expiry read as expiring soon.
+ *
+ * One constant, four readers: the pill's amber tone, the dashboard counters, the blocking
+ * reminder and the Expiring documents report preset all ask the same question, so they ask it
+ * with the same number. Change it here and every screen changes with it.
+ */
+
+export const EXPIRY_SOON_DAYS = 30;
+
+/** The same window in milliseconds, which is what a clock comparison needs. */
+const SOON_MS = EXPIRY_SOON_DAYS * 86_400_000;
 
 /**
  * The remaining time in words, with the hour precision the database now keeps.

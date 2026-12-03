@@ -43,9 +43,13 @@ import { extensionOf } from '@/lib/document-file';
 import type {
   DocumentDeletionRow,
   DocumentDetail,
+  DocumentFilterOption,
+  DocumentListRow,
   DocumentRow,
+  PagedResult,
   PurgedDocumentRow,
 } from '@/lib/data/types';
+import type { DocumentQueryState } from '@/lib/document-query';
 
 /** The error every administrator-only step returns to a non-administrator. */
 const ADMIN_ONLY_ERROR = 'Only an administrator can delete a document for good.';
@@ -57,6 +61,11 @@ const TITLE_MAX = 120;
 const DESCRIPTION_MAX = 2000;
 
 const placeholders = (ids: string[]) => ids.map(() => '?').join(', ');
+
+/** Escapes a search term for `LIKE`, so a `%` typed by a reader matches a `%`. */
+function likeTerm(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+}
 
 /** The columns every read of a document shares, with who uploaded it. */
 const DOCUMENT_COLUMNS = `d.id, d.customer_id, d.title, d.description, d.original_name,
@@ -123,6 +132,174 @@ export async function getDocument(
   );
 
   return row ?? null;
+}
+
+/* ---------------------------------------------------------------------------
+ * The documents table — every live document, with the customer it is filed under
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Text columns and the SQL they match on. The date-ish columns are matched as ISO text
+ * (`DATE_FORMAT`), so a filter of `2026-09` finds everything filed that September — the
+ * same convention the quotes table uses.
+ */
+const TEXT_FILTER_SQL: Record<string, string> = {
+  title: 'd.title',
+  customer: 'cu.name',
+  uploaded_by: 'creator.name',
+  uploaded_at: "DATE_FORMAT(d.created_at, '%Y-%m-%d')",
+  expiry: "DATE_FORMAT(d.document_expiry_date, '%Y-%m-%d')",
+};
+
+/** Lookup columns match on the stored value, and on `none` for "not set". */
+const LOOKUP_FILTER_SQL: Record<string, string> = {
+  document_type: 'd.document_type',
+};
+
+const NUMERIC_FILTER_SQL: Record<string, string> = {
+  file_size: 'd.file_size',
+};
+
+const SORT_SQL: Record<string, string> = {
+  title: 'd.title',
+  customer: 'cu.name',
+  document_type: 'd.document_type',
+  file_size: 'd.file_size',
+  uploaded_by: 'creator.name',
+  uploaded_at: 'd.created_at',
+  expiry: 'd.document_expiry_date',
+};
+
+/** The projection every row of the documents table shares. */
+const DOCUMENT_LIST_SELECT = `${DOCUMENT_COLUMNS},
+        cu.name AS customer_name,
+        cu.account_no AS customer_account_no`;
+
+const DOCUMENT_LIST_JOIN = `FROM documents d
+    JOIN customers cu ON cu.id = d.customer_id
+    ${DOCUMENT_JOIN}`;
+
+/** Translates the per-column filters into SQL. Values within one column are OR'd. */
+function buildDocumentWhere(
+  state: DocumentQueryState,
+  scope: ReturnType<typeof customerScopeOf>
+): { where: string; params: SqlParam[] } {
+  // Same two rules as everywhere else a document is listed: an archived customer takes
+  // its paperwork with it, and a document an administrator has been asked to delete is
+  // hidden until the request is approved or refused.
+  const clauses: string[] = ['cu.deleted_at IS NULL', 'd.delete_requested_at IS NULL'];
+  const params: SqlParam[] = [];
+
+  for (const [key, values] of Object.entries(state.filters)) {
+    if (values.length === 0) continue;
+
+    const lookupSql = LOOKUP_FILTER_SQL[key];
+    if (lookupSql) {
+      const ids = values.filter((value) => value !== 'none');
+      const parts: string[] = [];
+      if (values.includes('none')) parts.push(`${lookupSql} IS NULL`);
+      if (ids.length > 0) {
+        parts.push(`${lookupSql} IN (${ids.map(() => '?').join(', ')})`);
+        params.push(...ids);
+      }
+      clauses.push(`(${parts.join(' OR ')})`);
+      continue;
+    }
+
+    const textSql = TEXT_FILTER_SQL[key];
+    if (!textSql) continue;
+    clauses.push(`(${values.map(() => `${textSql} LIKE ?`).join(' OR ')})`);
+    params.push(...values.map(likeTerm));
+  }
+
+  for (const [key, range] of Object.entries(state.ranges)) {
+    const sql = NUMERIC_FILTER_SQL[key];
+    if (!sql) continue;
+    if (range.min !== undefined) {
+      clauses.push(`${sql} >= ?`);
+      params.push(range.min);
+    }
+    if (range.max !== undefined) {
+      clauses.push(`${sql} <= ?`);
+      params.push(range.max);
+    }
+  }
+
+  if (scope) {
+    clauses.push(scope.sql);
+    params.push(...scope.params);
+  }
+
+  return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/**
+ * The flexible documents table query: multi-value filters, sorting and paging.
+ *
+ * A document belongs to a customer, so it follows that customer: an archived one hides
+ * its files, and an account outside the reader's scope cannot reach them sideways —
+ * exactly the rule the customer's own Documents tab obeys.
+ */
+export async function listDocuments(state: DocumentQueryState): Promise<PagedResult<DocumentListRow>> {
+  const actor = await verifySession();
+  const { where, params } = buildDocumentWhere(state, customerScopeOf(actor, 'cu'));
+
+  const totalRow = await queryOne<{ total: number }>(
+    `SELECT COUNT(*) AS total ${DOCUMENT_LIST_JOIN} ${where}`,
+    params
+  );
+  const total = Number(totalRow?.total ?? 0);
+  const pageCount = Math.max(1, Math.ceil(total / state.size));
+  const page = Math.min(Math.max(1, state.page), pageCount);
+
+  const orderBy = SORT_SQL[state.sort] ?? SORT_SQL.uploaded_at;
+  const direction = state.dir === 'desc' ? 'DESC' : 'ASC';
+
+  // `d.id` breaks ties, so paging through files uploaded in the same second cannot show
+  // one row twice and skip another.
+  const rows = await queryRows<DocumentListRow>(
+    `SELECT ${DOCUMENT_LIST_SELECT}
+     ${DOCUMENT_LIST_JOIN}
+     ${where}
+      ORDER BY ${orderBy} ${direction}, d.id ASC
+      LIMIT ? OFFSET ?`,
+    [...params, state.size, (page - 1) * state.size]
+  );
+
+  return { rows, total, page, pageCount };
+}
+
+/**
+ * The choices behind the table's Type filter: the distinct document types actually
+ * stored, each with how many live documents carry it.
+ *
+ * There is no lookup table behind `document_type` — it is the file's extension, written
+ * at upload — so offering only what exists is the honest list. The counts honour the
+ * reader's scope, so a chip never promises more files than the table will show.
+ */
+export async function getDocumentTypeOptions(): Promise<DocumentFilterOption[]> {
+  const actor = await verifySession();
+  const scope = customerScopeOf(actor, 'cu');
+
+  const rows = await queryRows<{ document_type: string; document_count: number }>(
+    `SELECT d.document_type AS document_type, COUNT(*) AS document_count
+       FROM documents d
+       JOIN customers cu ON cu.id = d.customer_id
+      WHERE d.delete_requested_at IS NULL
+        AND cu.deleted_at IS NULL
+        AND d.document_type IS NOT NULL
+        AND d.document_type <> ''${scope ? ` AND ${scope.sql}` : ''}
+      GROUP BY d.document_type
+      ORDER BY d.document_type ASC`,
+    scope?.params ?? []
+  );
+
+  return rows.map((row) => ({
+    id: row.document_type,
+    name: row.document_type,
+    colour: null,
+    document_count: Number(row.document_count),
+  }));
 }
 
 /** What the add/edit form submits, as the data layer sees it (all untrusted). */

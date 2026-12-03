@@ -135,6 +135,31 @@ export type DocumentDetail = DocumentRow & {
   delete_requested_by_name: string | null;
 };
 
+/**
+ * One row of the documents table: a document plus the customer it is filed under.
+ *
+ * The table lives on its own screen, so it has to say whose paperwork each file is —
+ * the tab it grew out of could leave that to the page around it.
+ */
+export type DocumentListRow = DocumentRow & {
+  customer_name: string;
+  customer_account_no: string | null;
+};
+
+/**
+ * One choice in the documents table's Type filter.
+ *
+ * `document_type` is the file's extension, upper-cased at upload, and there is no
+ * lookup table behind it — so the options are the distinct values the table actually
+ * holds, each with how many documents carry it.
+ */
+export type DocumentFilterOption = {
+  id: string;
+  name: string;
+  colour: string | null;
+  document_count: number;
+};
+
 /** One request on `/documents/to-be-deleted`. */
 export type DocumentDeletionRow = {
   id: string;
@@ -881,6 +906,41 @@ export type CalendarReminderFeed = {
    */
   dueCount: number;
   reminders: CalendarReminder[];
+};
+
+/**
+ * One document the person owes an answer to, as `/api/documents/alerts` reports it.
+ *
+ * `expiresAt` travels as `YYYY-MM-DDTHH:mm` — the shape `lib/document-expiry.ts` reads and the
+ * one the browser compares against its own clock — because a document's expiry carries an hour
+ * and an ISO string would shift it by the machine's UTC offset.
+ */
+export type DocumentExpiryAlert = {
+  documentId: string;
+  /** The title, or the uploaded file's name when nobody gave it one. Never empty. */
+  title: string;
+  originalName: string | null;
+  documentType: string | null;
+  customerId: string;
+  customerName: string;
+  customerAccountNo: string | null;
+  /** The expiry, as `YYYY-MM-DDTHH:mm` in the office's own time. */
+  expiresAt: string;
+};
+
+/**
+ * What the expiry poll answers with: the modal and the sidebar badge read the same numbers.
+ *
+ * `total` is counted, not measured from `alerts`: the rows are capped so a person with two
+ * hundred lapsed certificates is not sent two hundred lines, while the badge beside **Documents**
+ * still says how many there really are.
+ */
+export type DocumentExpiryFeed = {
+  /** The server's day, `YYYY-MM-DD`. The browser never decides what today is. */
+  today: string;
+  /** Everything inside the window that is still owed an answer, capped or not. */
+  total: number;
+  alerts: DocumentExpiryAlert[];
 };
 
 

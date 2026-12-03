@@ -25,6 +25,7 @@
     "db:migrate-campaign-templates": "node scripts/migrate-email-campaign-templates.mjs",
     "db:migrate-calendar": "node scripts/migrate-calendar.mjs",
     "db:migrate-calendar-shares": "node scripts/migrate-calendar-shares.mjs",
+    "db:migrate-document-expiry-acks": "node scripts/migrate-document-expiry-acks.mjs",
     "db:migrate-webhook-id": "node scripts/migrate-email-webhook-id.mjs",
     "db:migrate-exchange": "node scripts/migrate-exchange-mailboxes.mjs",
     "db:migrate-mail": "node scripts/migrate-mail-sync.mjs",

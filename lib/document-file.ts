@@ -75,6 +75,24 @@ export function extensionOf(name: string): string {
   return match ? match[1].toLowerCase() : '';
 }
 
+/**
+ * The title a document starts with when it was dropped rather than named: the file's
+ * own name without its extension, with `_` and `-` read as spaces.
+ *
+ * It is only a starting point — the form shows it in a field the reader can change —
+ * but it is better than making someone retype `public-liability-certificate.pdf` as
+ * "Public liability certificate". Capped at the data layer's own 120 characters, so a
+ * long name cannot be rejected for being what it was called.
+ */
+export function documentTitleFromFile(name: string): string {
+  const base = name.trim().replace(/\.[A-Za-z0-9]+$/, '');
+  return base
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
 /** The MIME type we store for this extension, or `null` when we do not accept it. */
 export function mimeTypeForExtension(extension: string): string | null {
   return MIME_BY_EXTENSION[extension.toLowerCase()] ?? null;

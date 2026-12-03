@@ -258,7 +258,9 @@ export function ReportFilterRow({
             label={`${field.label} days`}
             onCommit={(value) => commit([value])}
           />
-          <span className="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">days ago</span>
+          <span className="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">
+            {filter.op === 'next_days' ? 'days ahead' : 'days ago'}
+          </span>
         </div>
       ) : null}
     </div>

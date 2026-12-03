@@ -25,6 +25,7 @@ const LISTS = [
   { path: '/customers/duplicates', label: 'Back to duplicates' },
   { path: '/contacts', label: 'Back to contacts' },
   { path: '/quotes', label: 'Back to quotes' },
+  { path: '/documents', label: 'Back to documents' },
 ] as const;
 
 /**

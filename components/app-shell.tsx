@@ -10,6 +10,7 @@ import {
   FileBarChart,
   FileMinus,
   FileText,
+  FolderOpen,
   Inbox,
   KeyRound,
   LayoutDashboard,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 
 import { EventReminders } from '@/components/calendar/event-reminders';
+import { DocumentExpiryAlerts } from '@/components/document/document-expiry-alerts';
 import { MailAlerts } from '@/components/mail/mail-alerts';
 import { logoutAction } from '@/lib/auth/actions';
 
@@ -42,6 +44,7 @@ const WORKSPACE_LINKS: NavItem[] = [
   { href: '/customers', label: 'Customers', icon: UsersRound },
   { href: '/contacts', label: 'Contacts', icon: ContactRound },
   { href: '/quotes', label: 'Quotes', icon: FileText },
+  { href: '/documents', label: 'Documents', icon: FolderOpen },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];
 
@@ -65,6 +68,37 @@ const ADMIN_LINKS: NavItem[] = [
 /** A link is current when the path is exactly its `href`, or sits underneath it. */
 function isCurrent(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/**
+ * What waits behind one workspace row, and the noun that number counts.
+ *
+ * Kept here rather than inline in the map below, because every row now asks the same question and
+ * the old inline ternary — one row, one condition — stopped saying the truth the moment a second
+ * row had a count of its own. A link with nothing waiting answers `0`, and the badge draws nothing.
+ *
+ * The labels are singular or plural to match the number: they are read out in the row's own
+ * `aria-label`, so a screen reader hears "Documents, 2 documents expiring" rather than "2 item".
+ */
+function workspaceCount(
+  href: string,
+  counts: { reminders: number; documents: number }
+): { count: number; countLabel: string } {
+  if (href === '/calendar') {
+    return {
+      count: counts.reminders,
+      countLabel: counts.reminders === 1 ? 'reminder due' : 'reminders due',
+    };
+  }
+
+  if (href === '/documents') {
+    return {
+      count: counts.documents,
+      countLabel: counts.documents === 1 ? 'document expiring' : 'documents expiring',
+    };
+  }
+
+  return { count: 0, countLabel: '' };
 }
 
 /**
@@ -156,7 +190,10 @@ function SidebarLink({
  * poll for it, so there is one answer for the whole chrome and one request behind
  * it. **Calendar**'s badge works the same way from `EventReminders`, which also
  * renders the app-wide reminder dialog: whatever screen somebody is on, an
- * appointment that comes due blocks it.
+ * appointment that comes due blocks it. **Documents** is the third: its count comes
+ * from `DocumentExpiryAlerts`, whose dialog interrupts for a document inside its
+ * expiry window, and `workspaceCount` below is what turns either number into the
+ * noun a screen reader reads.
  *
  * It is one client component because the sidebar's state has to be shared between
  * the toggle at the top of the sidebar and the panel itself. `children` (the page)
@@ -190,6 +227,9 @@ export function AppShell({
   // Reminders due, as `<EventReminders />` last heard them. The same arrangement, for the same
   // reason: one poll, one number, drawn beside **Calendar**.
   const [dueReminders, setDueReminders] = useState(0);
+  // Documents inside the expiry window that nobody has answered yet, as `<DocumentExpiryAlerts />`
+  // last heard them — the third reader of that one idea, drawn beside **Documents**.
+  const [expiringDocuments, setExpiringDocuments] = useState(0);
 
   // Escape closes the drawer, the way a native <dialog> would.
   useEffect(() => {
@@ -270,19 +310,27 @@ export function AppShell({
             Workspace
           </p>
           <div className="space-y-1">
-            {WORKSPACE_LINKS.map((link) => (
-              <SidebarLink
-                key={link.href}
-                item={link}
-                active={isCurrent(pathname, link.href)}
-                collapsed={collapsed}
-                // Only Calendar carries a count here: the reminders that are due, including the
-                // ones this person wrote today — see `lib/calendar-reminders`.
-                count={link.href === '/calendar' ? dueReminders : 0}
-                countLabel={dueReminders === 1 ? 'reminder due' : 'reminders due'}
-                onNavigate={() => setMobileOpen(false)}
-              />
-            ))}
+            {WORKSPACE_LINKS.map((link) => {
+              // Only Calendar and Documents carry a count here: the reminders that are due
+              // (including the ones this person wrote today — see `lib/calendar-reminders`) and
+              // the documents inside the expiry window (see `lib/document-alerts`).
+              const badge = workspaceCount(link.href, {
+                reminders: dueReminders,
+                documents: expiringDocuments,
+              });
+
+              return (
+                <SidebarLink
+                  key={link.href}
+                  item={link}
+                  active={isCurrent(pathname, link.href)}
+                  collapsed={collapsed}
+                  count={badge.count}
+                  countLabel={badge.countLabel}
+                  onNavigate={() => setMobileOpen(false)}
+                />
+              );
+            })}
           </div>
 
           <div className="mx-1 my-3 border-t border-[color:var(--shell-line)]" />
@@ -428,6 +476,10 @@ export function AppShell({
           neither the scroll container nor the header's filter can clip it.
         */}
         <EventReminders onCountChange={setDueReminders} />
+
+        {/* The same arrangement for documents: a certificate that lapses interrupts whichever
+            screen the person is on, and the number beside **Documents** comes from this one poll. */}
+        <DocumentExpiryAlerts isAdmin={user.isAdmin} onCountChange={setExpiringDocuments} />
       </div>
     </div>
   );

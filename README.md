@@ -301,15 +301,33 @@ selection:
 
 ### Documents
 
-Every customer has a **Documents** tab (`/customers/[id]?tab=documents`), and every document has a record page of
-its own. A document is one row in `documents` plus one file on the server; only the row is ever queried, and the
-file is only ever read through this app.
+Every customer has a **Documents** tab (`/customers/[id]?tab=documents`), every document has a record page of
+its own, and `/documents` lists them all. A document is one row in `documents` plus one file on the server; only
+the row is ever queried, and the file is only ever read through this app.
 
-- **Upload** — *Add document* on the tab opens a modal: the file, a title, an optional description and an expiry.
-  Up to **25 MB**, and only the types in `lib/document-file.ts`: PDF, Word, Excel, PowerPoint, OpenDocument, RTF,
-  CSV, plain text, PNG, JPEG, GIF and WebP. The extension decides the stored MIME type (a browser's guess is
-  routinely empty on Windows), the size is checked again after the bytes are read, and the form refuses an
-  oversized file before it sends it, so the reader gets a sentence rather than a framework error.
+- **The index** — `/documents` is the same registry-driven table as `/customers` and `/quotes`
+  (`lib/document-query.ts`): per-column filters, sortable headers, a column picker and paging, all driven by the
+  URL, newest upload first. Each row carries the customer the file is filed under, so the list answers "whose
+  paperwork is this" without opening anything. Clicking anywhere on a row opens the preview dialog, the *Record*
+  link under the title goes to `/documents/<id>`, and the customer links through to the account with a `from=`
+  way back. The **Type** filter offers the chips actually stored — `document_type` is the file's extension,
+  upper-cased at upload, and has no lookup table behind it — and the two rules the tab obeys hold here too: an
+  archived customer takes its files with it, and a document marked for deletion is hidden until the request is
+  decided (`listDocuments()`, `getDocumentTypeOptions()`).
+- **Upload** — *Add document* on the tab (or *Upload document* on the index) opens a modal: the file, a title, an
+  optional description and an expiry. Up to **25 MB**, and only the types in `lib/document-file.ts`: PDF, Word,
+  Excel, PowerPoint, OpenDocument, RTF, CSV, plain text, PNG, JPEG, GIF and WebP. The extension decides the stored
+  MIME type (a browser's guess is routinely empty on Windows), the size is checked again after the bytes are read,
+  and the form refuses an oversized file before it sends it, so the reader gets a sentence rather than a framework
+  error. Uploaded from the index, the form asks which customer the file belongs to (`pickCustomer`), because a
+  document always belongs to somebody.
+- **Dropping a file** — the upload form's file field, the customer's **Documents** tab and the whole `/documents`
+  page accept a dropped file (`components/document/document-drop.tsx`). The drop is written into the form's own
+  `<input type="file">` through a `DataTransfer`, so what submits is a plain `file` field and the action's contract
+  is unchanged. On the tab and the index the drop opens the upload dialog with the file already chosen and the
+  title started from the file's name (`public-liability-certificate.pdf` arrives as "public liability
+  certificate"). A file drag that misses the target is swallowed rather than navigating the tab to the file, which
+  would lose a half-typed form.
 - **The two numbers in `next.config.ts` that an upload has to pass** — both are **26 MB**, one megabyte above the
   25 MB rule, for two different reasons:
   - `experimental.serverActions.bodySizeLimit` replaces Next's 1 MB default for action bodies. It counts the
@@ -345,6 +363,20 @@ file is only ever read through this app.
   *Does not expire* checkbox (`NULL`); the value is stored and compared as **local wall-clock time** — nothing here
   calls `toISOString()`, which would shift it by the machine's offset twice. The pill counts in days and hours
   ("in 2 days 4 hrs", "3 hrs ago"), and the dashboard's two counters use `NOW()` rather than `CURDATE()`.
+- **The expiry reminder** — a document whose expiry is inside **30 days** either side of now interrupts
+  whichever screen the person is on (`components/document/document-expiry-alerts.tsx`), with
+  **Acknowledge** ("never mention this expiry again") and **Snooze** ("ask me tomorrow") on each row and on
+  all of them at once, and the same poll draws the number beside **Documents** in the sidebar. Nothing is
+  scheduled and nothing is stored ahead of time: `GET /api/documents/alerts` recomputes the list from
+  `documents` on every request (`lib/document-alerts.ts`), the way the calendar's reminders do, so a laptop
+  that has been shut for a week is told what is true now rather than replayed a backlog. Only the *answers*
+  are stored, in `document_expiry_acks` (`npm run db:migrate-document-expiry-acks`) — one row per person per
+  document, carrying the expiry it was given against, so **moving a document's expiry re-arms the reminder
+  by itself** with no cleanup job and no second source of truth. A snooze never writes `acknowledged_at`, so
+  it cannot resurrect an answer already given; a document marked for deletion, or filed under a customer the
+  reader cannot see, is never raised; and closing the modal means "not now", remembered for the browser
+  session only — hiding is not an answer. `EXPIRY_SOON_DAYS` in `lib/document-expiry.ts` is the one number
+  behind the pill's amber tone, the dashboard counters, the reminder and the **Expiring documents** report.
 - **Deleting a document** — the quotes' three stages, with one deliberate difference: the customer's
   **Documents** tab only ever **marks** a document for deletion (`delete_requested_at` /
   `delete_requested_by`) — for administrators too, so the button reads *Mark for delete* for everyone. A
@@ -531,19 +563,26 @@ Known limits:
 ### Reports
 
 `/reports` builds a report out of the data the rest of the app holds: choose what a row is
-(**Customers**, **Contacts**, **Quotes**, or **Users** — administrator only), **join up to three more
-sources to it**, then the columns, the filters, the group by and the totals, and the report draws itself
-underneath — **banded**, so each group's rows sit together with the group's value above them, or
-**summarised** into one row per group as soon as it has a total. Nothing is stored on the server: **a
+(**Customers**, **Contacts**, **Quotes**, **Documents**, or **Users** — administrator only), **join up to
+three more sources to it**, then the columns, the filters, the group by and the totals, and the report
+draws itself underneath — **banded**, so each group's rows sit together with the group's value above them,
+or **summarised** into one row per group as soon as it has a total. Nothing is stored on the server: **a
 report is its own address**, so it can be bookmarked, pasted into a message, saved by name, printed or
 downloaded, and all of those are the same report.
 
-- **A report is one primary source plus up to three joined to it.** Customers can join their contacts and
-  their quotes, a contact can join its customer and its quotes, a quote can join its customer and its
-  contact — one hop, and only where a foreign key actually exists (a user is reached through
-  `customer.owner`, `quote.created_by` and `quote.modified_by`, not by joining `users`). A joined source
-  brings **all** of its columns with it, so a customer report can filter by a contact's email, group by a
-  quote's type and total a quote's amount.
+- **A report is one primary source plus up to three joined to it.** Customers can join their contacts, their
+  quotes and their documents, a contact can join its customer and its quotes, a quote can join its customer
+  and its contact, and a document can join its customer — one hop, and only where a foreign key actually
+  exists (a user is reached through `customer.owner`, `quote.created_by` and `quote.modified_by`, not by
+  joining `users`). A joined source brings **all** of its columns with it, so a customer report can filter by
+  a contact's email, group by a quote's type and total a quote's amount.
+- **A document's expiry is the column a documents report is about.** The module carries its title (or the
+  file's name when nobody gave it one), file name, type, description, size, expiry, *expired* as a yes/no,
+  who uploaded it and when — and the forward-looking operators `in the next N days` / `in the last N days`,
+  which together describe exactly the window the blocking reminder watches. The **Expiring documents**
+  preset above the builder is that report (`lib/report-presets.ts`), built by the same
+  `queryHref(restrictReportState(…))` pair the page uses, so the dialog's **View report** and the preset link
+  cannot describe different reports.
 - **A joined source either keeps the report's rows or multiplies them.** *First row* joins the one row at
   the far end (`LEFT JOIN contacts ct ON ct.id = (SELECT x.id FROM contacts x WHERE x.customer_id = cu.id
   ORDER BY x.id ASC LIMIT 1)`, which the `idx_contacts_customer` index answers), so a customer report stays
@@ -563,10 +602,10 @@ downloaded, and all of those are the same report.
   column, and no key survives to become one.
 - **Columns are typed, and the type decides the rest.** Text offers *contains / is / starts with / empty*,
   numbers and money offer ranges and *between*, dates offer the presets (*today*, *this week*,
-  *last month*, *in the last 30 days*), a lookup offers its own choices (statuses, industries, owners,
-  quote types) and a boolean column gives *is yes / is no*. Changing the field also re-checks the operator:
-  a lookup is asked *is any of*, never *contains*, and an operator that no longer fits is replaced rather
-  than applied and silently dropped by the parser.
+  *last month*, *in the last 30 days*, *in the next 30 days*), a lookup offers its own choices (statuses,
+  industries, owners, quote types) and a boolean column gives *is yes / is no*. Changing the field also
+  re-checks the operator: a lookup is asked *is any of*, never *contains*, and an operator that no longer
+  fits is replaced rather than applied and silently dropped by the parser.
 - **Counting never duplicates rows.** A customer's contacts, comments, quotes and addresses are correlated
   sub-selects rather than joins, so a customer with four addresses is still one row — which is also why the
   address columns read from the customer's default address.
@@ -716,7 +755,8 @@ of it.
 
 - The **sidebar** is the navigation menu and the shell's one warm surface: the brand at the top,
   then a **Workspace** group with the lists opened most often — **Customers**, **Contacts**,
-  **Quotes** and **Calendar** — then **Dashboard**, **Mail**, **Reports**, **Settings** and **Account**, plus the
+  **Quotes**, **Documents** and **Calendar** — then **Dashboard**, **Mail**, **Reports**, **Settings** and
+  **Account**, plus the
   divider-headed, administrator-only **To be deleted**, **Documents to delete** and **Archived**
   links, and **Log out** at its foot. A toggle in its brand row folds it to an icon rail on
   desktop, with the matching expand control at the foot of the rail; below `md` it becomes an
@@ -1296,6 +1336,7 @@ in the bell's panel on each browser that wants them.
 | `/quotes/[id]/edit` | Edit the quote with the same builder the create screen uses, opened on the stored row and its line items; saving keeps the `quote_no`, writes what changed to the quote's own Updates tab, and lands back on the record |
 | `/quotes/[id]/print` | The quote as a printable document, in its own chrome-free `(print)` layout — the reprint of exactly what was sent, with print/save-as-PDF through the browser. A quote marked for deletion 404s except for an administrator previewing it from `/quotes/to-be-deleted` (`?preview=1`) |
 | `/quotes/to-be-deleted` | **Administrators only**: review the quotes marked for deletion — delete them permanently or refuse the request — and see the most recent permanent deletions |
+| `/documents` | Documents table (same registry-driven table as `/customers` and `/quotes`): per-column filters, sortable headers, column picker and paging over every live document, with its customer, type, size, uploader and expiry, newest upload first. A click on a row opens the file in a preview dialog, **Record** goes to the document's own page, and **Upload document** — or dropping a file anywhere on the page — opens the upload dialog, which asks for the customer. See [Documents](#documents) |
 | `/documents/[id]` | One document's record: the file itself (PDF and images in place, otherwise a download), its facts (uploaded name, size, type, who filed it, expiry to the hour) and its description, with Edit and Download. `?updated=1` confirms a save; `?preview=1` lets an administrator look at a document marked for deletion |
 | `/documents/[id]/edit` | Edit the document's title, description and expiry. The file itself cannot be replaced — a different file is a different document |
 | `/documents/to-be-deleted` | **Administrators only**: review the documents marked for deletion — delete them permanently (row and file) or refuse the request — and see the most recent permanent deletions |
@@ -1313,6 +1354,7 @@ in the bell's panel on each browser that wants them.
 | `GET /api/reports/export` | The report as a CSV download (`Content-Disposition: attachment`), every matching row up to 50,000 |
 | `GET /api/documents/[id]/file` | A stored customer document — the only way to the bytes. Re-checks the session and the customer's scope, serves PDF/images/plain text inline and everything else as an attachment, with `nosniff` and `default-src 'none'; sandbox`. `?download=1` forces the download; `?preview=1` is an administrator looking at a document marked for deletion |
 | `GET /api/calendar/reminders` | The reminders this person owes an answer to today: `{ today, dueCount, reminders }`, computed from rows on every request (`cache-control: no-store`, `401` when signed out). Narrower than the calendar itself — their own events and the ones shared with them, an administrator included — so the badge always matches what they can act on. The modal and the sidebar's **Calendar** badge both read this one answer — see [Calendar](#calendar) |
+| `GET /api/documents/alerts` | The documents inside the expiry window this person still owes an answer about: `{ today, total, alerts }`, computed from rows on every request (`cache-control: no-store`, `401` when signed out). `total` is counted and `alerts` is capped at 20, so the badge is honest even when the modal cannot show everything. The expiry dialog and the sidebar's **Documents** badge both read this one answer — see [Documents](#documents) |
 
 Every route except `/login` and `POST /api/auth/login` requires a valid session.
 
@@ -1527,6 +1569,7 @@ does to the folder.
 | `npm run db:migrate-campaign-templates` | Idempotently create `email_campaign_templates` — the reusable campaign subject, preheader, body and plain text, with no audience, no status and no report behind them (reads `scripts/sql/023_email_campaign_templates.sql`). Touches no existing row, and because a campaign stores its own copy of the words the table can be emptied without changing a single mailing. **Run it before deploying the code**: the composer and the templates screen select from it on render |
 | `npm run db:migrate-calendar` | Idempotently create the calendar — `calendar_events` (one dated event, optionally attached to a customer and one of its contacts), `calendar_event_reminders` (the 30 / 14 / 2 / 1-day leads ticked for it) and `calendar_reminder_responses` (one person's acknowledge or snooze per event per lead) (reads `scripts/sql/024_calendar_events.sql`). Creates three tables and touches no existing row, so it is safe on a live database. **Run it before deploying the code**: `/calendar` and the reminder endpoint select from them on render |
 | `npm run db:migrate-calendar-shares` | Idempotently create `calendar_event_shares` — the people an event's author has shared it with, one row per person, the author never in it (reads `scripts/sql/025_calendar_event_shares.sql`). Touches no existing row and creates no share, so running it changes nothing anybody can see — but **run it before deploying the code**: `/calendar` and the reminder endpoint select from it on render, and until it exists an event is visible to its author and to administrators alone |
+| `npm run db:migrate-document-expiry-acks` | Idempotently create `document_expiry_acks` — one person's acknowledge or snooze against one document's expiry, keyed `(document_id, user_id)` and carrying the `expiry_at` it was given against, which is what re-arms the reminder when a document is renewed (reads `scripts/sql/026_document_expiry_acks.sql`). Touches no existing row and creates no answer, so nothing anybody sees changes — but **run it before deploying the code**: the alert endpoint and the dialog's answers select and write it, and until it exists every reminder is simply asked again |
 | `npm run db:check-duplicates` | Print the suspected duplicate groups from the database with the same rules the screen and the form use: tier counts, then Tier A (`--all` for every tier, `--tier=B\|C\|D\|E`, `--json`). Exits 1 while any Tier A group exists, because that is what the create form blocks on — see [Duplicate customers](#duplicate-customers) |
 | `npm run db:migrate-visibility` | Idempotently add customer visibility — `users.can_view_all_customers` (default 1, so nothing changes until an administrator narrows an account) and `user_access_changes` (reads `scripts/sql/009_customer_visibility.sql`). **Run it before deploying the code**: sign-in selects the new column |
 | `npm run db:backfill-catalogue` | Mirror the product and service catalogue from Vtiger (`--products`, `--services`, `--dry-run`). Re-runnable: it refreshes on `vtiger_product_id` / `vtiger_service_id`. Quotes and their lines are deliberately **not** imported |
@@ -1693,10 +1736,11 @@ not stick — browse `https://crm.recman.com`.
 
 ### 5. Database
 
-Run the migrations in `scripts/sql/` order — `001` … `023` — against the deployed database. All of
+Run the migrations in `scripts/sql/` order — `001` … `026` — against the deployed database. All of
 them are idempotent. `db:migrate-visibility`, `db:migrate-mail-trash`, `db:migrate-user-job-title`,
-`db:migrate-user-names` and `db:migrate-mail-addresses` **must** run before the new code, because
-sign-in selects the columns they add and a customer or contact save writes the last one:
+`db:migrate-user-names`, `db:migrate-mail-addresses`, `db:migrate-document-expiry-acks` and the two
+calendar migrations **must** run before the new code, because sign-in selects the columns they add, a
+customer or contact save writes the last one, and the reminder endpoints read from the tables they create:
 
 ```powershell
 foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:migrate-catalogue',
@@ -1705,6 +1749,7 @@ foreach ($s in 'db:migrate-auth','db:migrate-extras','db:migrate-mentions','db:m
                'db:migrate-campaign-stats','db:migrate-campaign-templates',
                'db:migrate-exchange','db:migrate-webhook-id',
                'db:migrate-documents','db:migrate-customer-duplicates',
+               'db:migrate-document-expiry-acks','db:migrate-calendar','db:migrate-calendar-shares',
                'db:migrate-mail','db:migrate-mail-trash','db:migrate-mail-push',
                'db:migrate-mail-signature','db:migrate-mail-addresses','db:migrate-user-job-title',
                'db:migrate-user-names') {

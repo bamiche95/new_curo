@@ -130,6 +130,13 @@ export type TableQuery<K extends string> = {
 export function createTableQuery<K extends string>(config: {
   columns: BaseColumnDef<K>[];
   defaultSort: K;
+  /**
+   * The direction the table opens on when the URL says nothing. `asc` everywhere a list
+   * is alphabetical; the documents table opens on its newest upload, so it asks for
+   * `desc`. An explicit `?dir=` always wins, and omitting the default from the URL keeps
+   * a plain view link clean.
+   */
+  defaultDir?: 'asc' | 'desc';
   basePath: string;
   /**
    * Top-level URL params that stand for a column filter, e.g. `{ status: 'status' }`
@@ -139,7 +146,7 @@ export function createTableQuery<K extends string>(config: {
    */
   aliases?: Record<string, K>;
 }): TableQuery<K> {
-  const { columns, defaultSort, basePath, aliases = {} } = config;
+  const { columns, defaultSort, basePath, aliases = {}, defaultDir = 'asc' } = config;
 
   const defaultColumns = columns.filter((column) => column.defaultVisible).map((column) => column.key);
   const columnKeys = new Set<string>(columns.map((column) => column.key));
@@ -214,7 +221,8 @@ export function createTableQuery<K extends string>(config: {
     const dynamicSort = dynamic.has(sortParam) && isCustomColumnKey(sortParam);
     const sort: K =
       !dynamicSort && sortableKeys.has(sortParam) && isColumnKey(sortParam) ? sortParam : defaultSort;
-    const dir: 'asc' | 'desc' = toArray(params.dir)[0] === 'desc' ? 'desc' : 'asc';
+    const dirParam = toArray(params.dir)[0];
+    const dir: 'asc' | 'desc' = dirParam === 'asc' || dirParam === 'desc' ? dirParam : defaultDir;
 
     const colsParam = toArray(params.cols)[0];
     const requestedCols = (colsParam ? colsParam.split(',') : []).filter(isColumnKey);
@@ -272,7 +280,7 @@ export function createTableQuery<K extends string>(config: {
     const pinSort = Boolean(state.viewId);
     const sortKey = state.customSort ?? state.sort;
     if (pinSort || sortKey !== defaultSort) params.set('sort', sortKey);
-    if (pinSort || state.dir !== 'asc') params.set('dir', state.dir);
+    if (pinSort || state.dir !== defaultDir) params.set('dir', state.dir);
     const selectedCols = [...state.cols, ...(state.customCols ?? [])];
     if (selectedCols.join(',') !== defaultColumns.join(',')) params.set('cols', selectedCols.join(','));
     if (state.page > 1) params.set('page', String(state.page));

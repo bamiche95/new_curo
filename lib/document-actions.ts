@@ -50,11 +50,13 @@ function readDocumentForm(formData: FormData): { values: Record<string, string>;
 }
 
 /**
- * Everything that shows a document has to be refreshed after a change: the customer's
- * Documents tab and its badge, the dashboard's two expiry counters, the administrator's
- * review screen, and — when there is one — the document's own record page.
+ * Everything that shows a document has to be refreshed after a change: the documents
+ * index, the customer's Documents tab and its badge, the dashboard's two expiry
+ * counters, the administrator's review screen, and — when there is one — the document's
+ * own record page.
  */
 function revalidateDocumentViews(customerIds: string[], documentId: string | null): void {
+  revalidatePath('/documents');
   revalidatePath('/dashboard');
   revalidatePath('/documents/to-be-deleted');
   for (const customerId of new Set(customerIds)) revalidatePath(`/customers/${customerId}`);
@@ -80,7 +82,7 @@ export async function uploadDocumentAction(
   formData: FormData
 ): Promise<DocumentFormState> {
   const customerId = String(formData.get('customerId') ?? '').trim();
-  if (!customerId) return { error: 'Missing customer.' };
+  if (!customerId) return { error: 'Choose the customer this document belongs to.', field: 'customerId' };
 
   const { values, input } = readDocumentForm(formData);
 

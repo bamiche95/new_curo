@@ -5,10 +5,12 @@ import { useState, useTransition } from 'react';
 import { Eye, Trash2 } from 'lucide-react';
 
 import { EmptyRow, SectionCard } from '@/components/customer-detail/section';
+import { useDocumentDrop, DocumentDropOverlay } from '@/components/document/document-drop';
 import { DocumentExpiryPill } from '@/components/document/document-expiry-pill';
 import { DocumentPreviewDialog } from '@/components/document/document-preview-dialog';
-import { DocumentUploadDialog } from '@/components/document/document-upload-dialog';
+import { DocumentUploadDialog, DocumentUploadModal } from '@/components/document/document-upload-dialog';
 import { requestDocumentDeletionAction } from '@/lib/document-actions';
+import { documentTitleFromFile } from '@/lib/document-file';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { withFrom } from '@/lib/return-to';
 import type { DocumentRow } from '@/lib/data/types';
@@ -50,6 +52,12 @@ export function DocumentsTab({
   const [pending, startTransition] = useTransition();
   /** The document shown in the preview dialog, by id. */
   const [previewId, setPreviewId] = useState<string | null>(null);
+  /** A file dropped on the tab, waiting to be filed by the upload dialog. */
+  const [dropped, setDropped] = useState<{ file: File; title: string } | null>(null);
+
+  const { dragging, dropProps } = useDocumentDrop((file) =>
+    setDropped({ file, title: documentTitleFromFile(file.name) })
+  );
 
   /**
    * Selection belongs to one list: the ids are stored with a signature of the rows they
@@ -105,110 +113,128 @@ export function DocumentsTab({
     });
   };
   return (
-    <SectionCard title="Documents" count={documents.length}>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
-        <div className="flex flex-wrap items-center gap-3 text-xs text-[#7d6c58]">
-          {documents.length > 0 ? (
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                disabled={pending}
-                onChange={(event) => toggleAll(event.target.checked)}
-                className="h-3.5 w-3.5 cursor-pointer"
-              />
-              Select all
-            </label>
-          ) : null}
-          {selectedIds.length > 0 ? <span>{selectedIds.length} selected</span> : null}
-          <span>Marking hides a document until an administrator approves the deletion.</span>
-          {notice ? (
-            <span role="status" className="text-[#3c6b3f]">
-              {notice}
-            </span>
-          ) : null}
-          {error ? (
-            <span role="alert" className="text-[#9c3d32]">
-              {error}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedIds.length > 0 ? (
-            <button
-              type="button"
-              onClick={run}
-              disabled={pending}
-              className="crm-danger-button inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Trash2 aria-hidden="true" size={13} />
-              {pending ? 'Marking…' : 'Mark for delete'}
-            </button>
-          ) : null}
-          <DocumentUploadDialog customerId={customerId} />
-        </div>
-      </div>
-
-      {documents.length === 0 ? (
-        <EmptyRow>
-          No documents yet. Use <span className="font-medium">Add document</span> to upload the first one.
-        </EmptyRow>
-      ) : (
-        <ul className="divide-y divide-[#f2e8db]">
-          {documents.map((document) => (
-            <li
-              key={document.id}
-              className={`crm-record-row flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm ${
-                selected[document.id] ? 'bg-[#f8f0e4]' : ''
-              }`}
-            >
-              <div className="flex min-w-0 items-start gap-3">
+    // The whole tab is a drop target: a file dragged onto it starts an upload, filed
+    // against this customer, through the same dialog the button opens.
+    <div className="relative" {...dropProps}>
+      <SectionCard title="Documents" count={documents.length}>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[#7d6c58]">
+            {documents.length > 0 ? (
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
-                  aria-label={`Select ${document.title ?? document.original_name ?? 'document'}`}
-                  checked={Boolean(selected[document.id])}
+                  checked={allSelected}
                   disabled={pending}
-                  onChange={(event) => toggle(document.id, event.target.checked)}
-                  className="mt-1 h-4 w-4 cursor-pointer"
+                  onChange={(event) => toggleAll(event.target.checked)}
+                  className="h-3.5 w-3.5 cursor-pointer"
                 />
-                <div className="min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewId(document.id)}
-                    className="inline-flex items-center gap-1.5 text-left font-medium text-[#2f2822] hover:text-[#5b4023] hover:underline"
-                  >
-                    <Eye aria-hidden="true" size={14} className="text-[#9a8974]" />
-                    {document.title ?? document.original_name ?? 'Untitled document'}
-                  </button>
-                  <Link
-                    href={withFrom(`/documents/${document.id}`, from)}
-                    className="crm-record-link ml-2 text-xs"
-                  >
-                    Open
-                  </Link>
-                  <p className="truncate text-xs text-[#7d6c58]">
-                    {document.original_name ?? 'Stored file'}
-                    {` · ${document.document_type ?? 'File'} · ${formatBytes(document.file_size)}`}
-                    {` · added ${formatDateTime(document.created_at)}`}
-                    {document.created_by_name ? ` by ${document.created_by_name}` : ''}
-                  </p>
-                  {document.description ? (
-                    <p className="mt-1 line-clamp-2 text-xs text-[#6b5f54]">
-                      {document.description}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-              <DocumentExpiryPill date={document.document_expiry_date} />
-            </li>
-          ))}
-        </ul>
-      )}
+                Select all
+              </label>
+            ) : null}
+            {selectedIds.length > 0 ? <span>{selectedIds.length} selected</span> : null}
+            <span>Marking hides a document until an administrator approves the deletion.</span>
+            {notice ? (
+              <span role="status" className="text-[#3c6b3f]">
+                {notice}
+              </span>
+            ) : null}
+            {error ? (
+              <span role="alert" className="text-[#9c3d32]">
+                {error}
+              </span>
+            ) : null}
+          </div>
 
-      {previewed ? (
-        <DocumentPreviewDialog document={previewed} from={from} onClose={() => setPreviewId(null)} />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-[#7d6c58]">Or drop a file on this tab.</span>
+            {selectedIds.length > 0 ? (
+              <button
+                type="button"
+                onClick={run}
+                disabled={pending}
+                className="crm-danger-button inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Trash2 aria-hidden="true" size={13} />
+                {pending ? 'Marking…' : 'Mark for delete'}
+              </button>
+            ) : null}
+            <DocumentUploadDialog customerId={customerId} />
+          </div>
+        </div>
+
+        {documents.length === 0 ? (
+          <EmptyRow>
+            No documents yet. Use <span className="font-medium">Add document</span>, or drop a file on
+            this tab, to upload the first one.
+          </EmptyRow>
+        ) : (
+          <ul className="divide-y divide-[#f2e8db]">
+            {documents.map((document) => (
+              <li
+                key={document.id}
+                className={`crm-record-row flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm ${
+                  selected[document.id] ? 'bg-[#f8f0e4]' : ''
+                }`}
+              >
+                <div className="flex min-w-0 items-start gap-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${document.title ?? document.original_name ?? 'document'}`}
+                    checked={Boolean(selected[document.id])}
+                    disabled={pending}
+                    onChange={(event) => toggle(document.id, event.target.checked)}
+                    className="mt-1 h-4 w-4 cursor-pointer"
+                  />
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewId(document.id)}
+                      className="inline-flex items-center gap-1.5 text-left font-medium text-[#2f2822] hover:text-[#5b4023] hover:underline"
+                    >
+                      <Eye aria-hidden="true" size={14} className="text-[#9a8974]" />
+                      {document.title ?? document.original_name ?? 'Untitled document'}
+                    </button>
+                    <Link
+                      href={withFrom(`/documents/${document.id}`, from)}
+                      className="crm-record-link ml-2 text-xs"
+                    >
+                      Open
+                    </Link>
+                    <p className="truncate text-xs text-[#7d6c58]">
+                      {document.original_name ?? 'Stored file'}
+                      {` · ${document.document_type ?? 'File'} · ${formatBytes(document.file_size)}`}
+                      {` · added ${formatDateTime(document.created_at)}`}
+                      {document.created_by_name ? ` by ${document.created_by_name}` : ''}
+                    </p>
+                    {document.description ? (
+                      <p className="mt-1 line-clamp-2 text-xs text-[#6b5f54]">
+                        {document.description}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <DocumentExpiryPill date={document.document_expiry_date} />
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {previewed ? (
+          <DocumentPreviewDialog document={previewed} from={from} onClose={() => setPreviewId(null)} />
+        ) : null}
+      </SectionCard>
+
+      <DocumentDropOverlay show={dragging && dropped === null} label="Drop to upload this document" />
+
+      {dropped ? (
+        <DocumentUploadModal
+          key={`${dropped.file.name}-${dropped.file.lastModified}`}
+          customerId={customerId}
+          initialFile={dropped.file}
+          initialTitle={dropped.title}
+          onClose={() => setDropped(null)}
+        />
       ) : null}
-    </SectionCard>
+    </div>
   );
 }

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { ReportBuilder } from '@/components/report-builder';
+import { ReportPresets } from '@/components/report-presets';
 import { ReportTable } from '@/components/report-table';
 import { verifySession } from '@/lib/auth/dal';
 import { getReportLookups, getReportCustomFields, getSavedReport, listSavedReports, runReport } from '@/lib/data/reports';
@@ -18,7 +19,7 @@ import type { RawParams } from '@/lib/table-query';
 
 export const metadata: Metadata = {
   title: 'Reports',
-  description: 'Build a report on customers, contacts, quotes or users and export it.',
+  description: 'Build a report on customers, contacts, quotes, documents or users and export it.',
 };
 
 type PageProps = {
@@ -97,6 +98,11 @@ export default async function ReportsPage({ searchParams }: PageProps) {
           want. The report lives in its address, so it can be bookmarked, shared, saved, printed or
           downloaded as it stands.
         </p>
+        {/*
+          The reports worth opening without building them. One of them is the report the document
+          expiry dialog offers, built by the same helper — so the two links cannot diverge.
+        */}
+        <ReportPresets isAdmin={user.isAdmin} />
       </header>
 
       <ReportBuilder
