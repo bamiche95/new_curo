@@ -875,6 +875,27 @@ goes where it looks like it goes, and nothing needs client state.
   it carries, is `shared`, or is owned by the signed-in user; an unowned private mailbox is left to
   administrators until it is handed to somebody.
 
+#### On a phone
+
+The same three panes are stacked rather than side by side, and each one takes the screen when it is the
+one being used. Nothing is a second layout and no link differs — the URL still says everything:
+
+- The **rail** folds into a drawer behind a **Folders** button above the list, sliding in from the left
+  over a backdrop, the way the app's own navigation does. Choosing a folder, pressing **Sync now**, the
+  Back button or Escape closes it, because the rail's choices *are* navigations: the drawer
+  (`components/mail/mail-folder-drawer.tsx`) is an open flag keyed to the query string it was opened on,
+  so a new one shuts it without an effect. The rail inside still renders on the server.
+- **An open message takes the phone**: the list folds away (`hiddenOnPhone` in `mail-message-list.tsx`)
+  instead of being scrolled past again below the body, and the reader's toolbar carries **Back** — the
+  href the row was visited from, so the folder, the search and the page are where they were left.
+- **Compose** is a floating button in the bottom-right corner as well as the link in the list's header,
+  and the window it opens covers the screen (`max-lg:fixed` on `compose-form.tsx`) rather than sitting in
+  a pane: half a window above a keyboard is not a place to write an email. The list keeps clear of the
+  button with `pb-20`, which is dropped again above `lg`.
+
+Above `lg` none of that is drawn: the drawer's wrapper is `display: contents` there, so the rail is once
+again a direct item of the row and the desktop screen is exactly what it was.
+
 #### Deleting, and putting it back
 
 Hovering a message row shows a bin; the reading pane shows the same action as a labelled button. Delete
@@ -907,7 +928,14 @@ that runs on the server keeps working exactly as before.
 The reading pane's header carries **Reply**, **Reply to all** and **Forward** under Delete, and the list
 header carries **New**: each one opens a compose window in the right-hand pane, seeded from the message the
 URL names (`?compose=reply&message=<id>`). Nothing is written until Send is pressed, so all four are plain
-links.
+links. Below `lg` the window covers the screen instead of a pane, and the floating **Compose** button is
+the same link for a thumb.
+
+A send lands **back in the folder the window was opened from**, not on the copy in Sent Items — the folder,
+the search and the page it was written from, with the notice above the list. The copy is still what the
+notice talks about, and it is where the message really is, but the list a person returns to is the one
+they were reading: on a phone the window covered it, and on a desktop it is the pane to their left. A
+window opened with no folder at all falls back to the sent folder, and then to the mailbox's inbox.
 
 Sending is three steps in two protocols, and the order is the design (`lib/mail-send.ts`):
 
@@ -1319,7 +1347,7 @@ in the bell's panel on each browser that wants them.
 | --- | --- |
 | `/login` | Email + password sign-in (Server Action; works without JavaScript) |
 | `/dashboard` | Tinted counters (customers, contacts, communications, the last 30 days), a donut of customers by status and a bar chart of the top industries — both plain SVG, no chart library — a compliance/pipeline watchlist, and the 10 most recent communications. See [Dashboard](#dashboard) |
-| `/mail` | The mailbox as the CRM mirrors it: a rail of folders with their unread counts, a searchable page of envelopes, and a reading pane whose body is downloaded the first time a message is opened. Opening a message marks it read on the server, and Mark as unread in the reading pane puts it back. Delete and Restore on every row (and in the reading pane) are `MOVE`s to and from Deleted Items, with a 14-day hold. See [Mail](#mail) |
+| `/mail` | The mailbox as the CRM mirrors it: a rail of folders with their unread counts, a searchable page of envelopes, and a reading pane whose body is downloaded the first time a message is opened. Opening a message marks it read on the server, and Mark as unread in the reading pane puts it back. Delete and Restore on every row (and in the reading pane) are `MOVE`s to and from Deleted Items, with a 14-day hold. On a phone the rail is a drawer, an open message takes the screen, and Compose is a floating button; Send returns to the folder the window was opened from. See [Mail](#mail) |
 | `/customers` | Flexible data table (TanStack Table v9): per-column filters, sortable headers, whole-row click-through, column picker, bulk archive and per-user saved views |
 | `/customers/new` | Create a customer (shared form; the account number is allocated automatically). The account name checks for duplicates as you type, and a same-name, same-postcode account cannot be created without ticking "I've checked — this is a separate account" — see [Duplicate customers](#duplicate-customers) |
 | `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents (upload, preview, download, mark for deletion) |

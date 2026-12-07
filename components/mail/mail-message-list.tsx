@@ -52,6 +52,7 @@ export function MailMessageList({
   search,
   activeMessageId,
   notMirrored,
+  hiddenOnPhone = false,
 }: {
   mailboxId: string;
   folder: MirrorFolder;
@@ -60,6 +61,13 @@ export function MailMessageList({
   activeMessageId: string | null;
   /** The server holds messages here and the mirror has none of them yet. */
   notMirrored: boolean;
+  /**
+   * Fold the list away below `lg`. The list and the reading pane are a row on a desktop and a
+   * column on a phone, so an open message would otherwise be pushed below a full page of
+   * envelopes; the reader's **Back to list** undoes it. False by default, so a phone's list looks
+   * exactly as it always has until a message is opened.
+   */
+  hiddenOnPhone?: boolean;
 }) {
   const keep = { mailboxId, folderPath: folder.path, search };
 
@@ -81,7 +89,11 @@ export function MailMessageList({
         : `${formatNumber(page.total)} message${page.total === 1 ? '' : 's'}`;
 
   return (
-    <section className="crm-panel flex min-h-0 flex-col overflow-hidden rounded-xl border lg:w-[26rem] lg:shrink-0">
+    <section
+      className={`crm-panel flex min-h-0 flex-col overflow-hidden rounded-xl border lg:w-[26rem] lg:shrink-0 ${
+        hiddenOnPhone ? 'hidden lg:flex' : ''
+      }`}
+    >
       <div className="shrink-0 space-y-2 border-b border-zinc-200 px-3 py-2.5 dark:border-zinc-800">
         <div className="flex items-center justify-between gap-2">
           <h2
@@ -176,8 +188,12 @@ export function MailMessageList({
           )}
         </div>
       ) : (
-
-        <ul className="min-h-0 flex-1 divide-y divide-zinc-200 overflow-y-auto dark:divide-zinc-800">
+        /*
+          The bottom padding is the floating Compose button's room: a phone draws it over the
+          list's bottom-right corner, which is where the last row keeps its own button. `lg:pb-0`
+          puts the desktop list back — the button does not exist above `lg`.
+        */
+        <ul className="min-h-0 flex-1 divide-y divide-zinc-200 overflow-y-auto pb-20 lg:pb-0 dark:divide-zinc-800">
           {page.rows.map((row) => {
             const active = row.id === activeMessageId;
             // A row's own state decides the verb, not the folder it is shown in: a message

@@ -46,6 +46,11 @@ function titleOf(mode: ComposeMode): string {
  *
  * A failed send does not navigate. `sendMailAction` returns a sentence instead of redirecting, so
  * the draft below stays exactly as it was typed, with the reason above it.
+ *
+ * Above `lg` the window is a column of the mail screen, beside the list. Below it there is no
+ * beside: the form covers the screen (`position: fixed`) until it is closed or sent, because half
+ * a window and a keyboard is not a place to write an email. The class string on the form is the
+ * whole of that, and everything else in here already answers to the width it is given.
  */
 export function ComposeForm({
   mailboxId,
@@ -99,7 +104,7 @@ export function ComposeForm({
     <form
       action={formAction}
       {...attachments.dropProps}
-      className="crm-panel relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border"
+      className="crm-panel relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:rounded-none"
     >
       <AttachmentDropOverlay show={attachments.dragging} label="Drop files to attach" />
       <input type="hidden" name="mailbox" value={mailboxId} />

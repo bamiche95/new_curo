@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { SquarePen } from 'lucide-react';
 
+import { MailFolderDrawer } from '@/components/mail/mail-folder-drawer';
 import { MailFolderRail } from '@/components/mail/mail-folder-rail';
 import { MailComposer } from '@/components/mail/mail-composer';
 import { MailMessageList } from '@/components/mail/mail-message-list';
@@ -322,16 +324,22 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="flex min-h-0 flex-col gap-4 lg:flex-1 lg:flex-row">
-        <MailFolderRail
-          mailboxEmail={mailbox.email}
-          mailboxId={mailbox.id}
-          folders={folders}
-          activePath={folder?.path ?? ''}
-          lastSyncAt={health.lastSyncAt}
-          lastSyncError={health.lastSyncError}
-          search={search}
-          page={page}
-        />
+        {/*
+          A drawer below `lg`, the card it has always been above it: on a phone the rail would
+          otherwise sit above the list as a full-width block that pushes the mail off the screen.
+        */}
+        <MailFolderDrawer label={folder?.name ?? 'Folders'}>
+          <MailFolderRail
+            mailboxEmail={mailbox.email}
+            mailboxId={mailbox.id}
+            folders={folders}
+            activePath={folder?.path ?? ''}
+            lastSyncAt={health.lastSyncAt}
+            lastSyncError={health.lastSyncError}
+            search={search}
+            page={page}
+          />
+        </MailFolderDrawer>
 
         {folder && messages ? (
           <MailMessageList
@@ -340,6 +348,10 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
             page={messages}
             search={search}
             activeMessageId={open?.id ?? null}
+            // The reading pane is the third column on a desktop and the whole screen on a phone:
+            // below `lg` an open message folds the list away, and Back to list in the reader's
+            // toolbar brings it back.
+            hiddenOnPhone={Boolean(message && body)}
             notMirrored={
               // A listed-only folder is never "not mirrored": its messages are deliberately
               // somebody else's, and the list has its own copy for that case.
@@ -408,6 +420,27 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
               — files the message with one `MOVE`.
             </p>
           </section>
+        )}
+        {/*
+          The one thing a phone's mail screen needs under the thumb. The list header carries the
+          same link for a desktop; this is the copy that does not scroll away with the list. Fixed,
+          not sticky, because `<main>` is the scroller. It sits below the drawer's backdrop
+          (`z-40`), so a tap on it while the folders are open closes the drawer rather than opening
+          a window behind the panel — and it is not drawn at all while a window is open.
+        */}
+        {compose ? null : (
+          <Link
+            href={mailHref({
+              mailboxId: mailbox.id,
+              folderPath: folder?.path,
+              search,
+              compose: 'new',
+            })}
+            className="fixed bottom-5 right-4 z-30 inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-emerald-900/25 transition hover:bg-emerald-800 lg:hidden dark:bg-emerald-800 dark:hover:bg-emerald-700"
+          >
+            <SquarePen aria-hidden="true" size={17} strokeWidth={1.9} />
+            Compose
+          </Link>
         )}
       </div>
     </div>

@@ -836,10 +836,23 @@ export async function sendMailAction(
 
   revalidatePath('/mail');
 
+  // Back to the folder the message was written from, and not to the copy in Sent Items. That is
+  // what a mail client does, and on a phone it is also the only answer that makes sense: the
+  // compose window covered the list, so the list it uncovers has to be the one it was opened from.
+  // A window opened without a folder (a bare `/mail`) names none, and the copy in Sent Items —
+  // which the send reports — is then the only place the message is known to be; `mailHref` drops
+  // the empty string, so an unknown folder is simply left out and the screen falls back to the
+  // mailbox's own inbox.
+  //
+  // `messageId` is deliberately absent: it named the message being answered, which is not where
+  // this lands, and the reading pane would otherwise open over a screen that has just been told
+  // *Sent* — the notice is the thing to read. Dropping it is what the delete and restore actions
+  // do for the same reason.
   const href = mailHref({
     mailboxId: screen.mailboxId,
-    folderPath: result.sentFolder ?? screen.folderPath,
-    messageId: result.messageId ?? undefined,
+    folderPath: screen.folderPath || result.sentFolder || undefined,
+    page: screen.page,
+    search: screen.search,
     notice: result.note ? 'sent-unfiled' : 'sent',
   });
 

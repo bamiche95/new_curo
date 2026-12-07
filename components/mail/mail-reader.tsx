@@ -1,5 +1,14 @@
 import Link from 'next/link';
-import { ChevronDown, Download, Folder, Forward, Paperclip, Reply, ReplyAll } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  Download,
+  Folder,
+  Forward,
+  Paperclip,
+  Reply,
+  ReplyAll,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { MailActionButton } from '@/components/mail/pending-button';
@@ -188,10 +197,27 @@ export function MailReader({
       <header className="shrink-0 border-b border-zinc-200/80 dark:border-zinc-800">
         {/* Toolbar: where the message lives on the left, what can be done to it on the right. */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 bg-zinc-50/60 px-4 py-2 dark:border-zinc-800/70 dark:bg-zinc-900/40">
-          <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:bg-zinc-800/80 dark:text-zinc-300">
-            <Folder aria-hidden="true" size={12} strokeWidth={2} className="shrink-0" />
-            <span className="truncate">{message.folderPath}</span>
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            {/*
+              Below `lg` an open message folds the list away (`hiddenOnPhone` in
+              `mail-message-list.tsx`), so the way back to it has to be here. The link drops
+              `?message=`, which is the same href the row was visited from, so the folder, the
+              search and the page are exactly where they were left. Above `lg` the list is still
+              on screen and this is not drawn.
+            */}
+            <Link
+              href={mailHref({ mailboxId, folderPath, search, page })}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-zinc-600 transition hover:bg-zinc-200/70 lg:hidden dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+            >
+              <ArrowLeft aria-hidden="true" size={12} strokeWidth={2.2} />
+              Back
+            </Link>
+
+            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:bg-zinc-800/80 dark:text-zinc-300">
+              <Folder aria-hidden="true" size={12} strokeWidth={2} className="shrink-0" />
+              <span className="truncate">{message.folderPath}</span>
+            </span>
+          </div>
 
           <div className="flex flex-wrap items-center gap-1">
             {/*

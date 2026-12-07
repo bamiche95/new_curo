@@ -78,8 +78,11 @@ export function MailFolderRail({
 }) {
   const visible = folders.filter((folder) => folder.isMail || folder.path === activePath);
 
+  // Below `lg` this rail is the panel of the drawer (`mail-folder-drawer.tsx`), so it fills it —
+  // full height, square corners — rather than sitting in the page as a card; above `lg` it is the
+  // card it has always been.
   return (
-    <aside className="crm-panel flex shrink-0 flex-col overflow-hidden rounded-xl border lg:w-60">
+    <aside className="crm-panel flex h-full shrink-0 flex-col overflow-hidden rounded-none border lg:h-auto lg:w-60 lg:rounded-xl">
       <div className="shrink-0 border-b border-zinc-200 px-3 py-2.5 dark:border-zinc-800">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
           Folders
@@ -91,7 +94,7 @@ export function MailFolderRail({
 
       <nav
         aria-label="Mail folders"
-        className="space-y-1 p-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
+        className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2"
       >
         {visible.map((folder) => {
           const Icon = FOLDER_ICONS[folder.specialUse ?? ''] ?? Folder;
