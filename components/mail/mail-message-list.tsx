@@ -107,7 +107,7 @@ export function MailMessageList({
             <Link
               href={mailHref({ mailboxId, folderPath: folder.path, search, compose: 'new' })}
               title="New email"
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-xs font-medium text-zinc-700 transition hover:bg-emerald-50 hover:text-emerald-800 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+              className="inline-flex items-center justify-center w-20 h-10 gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-xs font-medium text-black bg-emerald-500 hover:bg-emerald-600 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
             >
               <SquarePen aria-hidden="true" size={13} strokeWidth={1.9} />
               New

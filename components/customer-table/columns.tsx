@@ -4,6 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+import { AssigneeCell } from '@/components/assignee-cell';
 import { IndustryBadge, StatusBadge } from '@/components/badges';
 import { EditableCell } from '@/components/customer-table/editable-cell';
 import type { ListTableFeatureSet } from '@/components/table/table-config';
@@ -20,26 +21,6 @@ import { withFrom } from '@/lib/return-to';
  * whole row is clickable while remaining a single real link (keyboard, right-click
  * and open-in-new-tab all still work).
  */
-/** Person or group, tagged so a group owner is never mistaken for one person. */
-function AssigneeCell({ row }: { row: CustomerTableRow }) {
-  if (row.assigned_to_name) {
-    return <span className="text-zinc-700 dark:text-zinc-200">{row.assigned_to_name}</span>;
-  }
-
-  if (row.assigned_group_name) {
-    return (
-      <span className="inline-flex items-center gap-1.5">
-        <span className="truncate text-zinc-700 dark:text-zinc-200">{row.assigned_group_name}</span>
-        <span className="shrink-0 rounded-full bg-zinc-100 px-1.5 text-[10px] uppercase tracking-wide text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-          group
-        </span>
-      </span>
-    );
-  }
-
-  return <span className="text-xs text-zinc-400 dark:text-zinc-600">—</span>;
-}
-
 const CELLS: Record<CustomerColumnKey, (row: CustomerTableRow, listHref: string) => ReactNode> = {
   name: (row, listHref) => (
     <Link
@@ -52,7 +33,9 @@ const CELLS: Record<CustomerColumnKey, (row: CustomerTableRow, listHref: string)
   ),
   status: (row) => <StatusBadge name={row.status_name} colour={row.status_colour} />,
   industry: (row) => <IndustryBadge name={row.industry_name} />,
-  assigned_to: (row) => <AssigneeCell row={row} />,
+  assigned_to: (row) => (
+    <AssigneeCell assignedToName={row.assigned_to_name} assignedGroupName={row.assigned_group_name} />
+  ),
   address: (row) => row.address ?? '—',
   address_line2: (row) => row.address_line2 ?? '—',
   town: (row) => row.town ?? '—',

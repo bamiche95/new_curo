@@ -35,12 +35,19 @@ type CustomerKeyRow = {
   postcode: string | null;
 };
 
-/** A row of the duplicates table: the key fields plus what the columns show. */
-export type DuplicateListMember = CustomerKeyRow & {
-  account_no: string;
-  contacts: number;
-  communications: number;
+/** Who owns an account: Vtiger keeps a person *or* a group there, never both. */
+type CustomerOwnerRow = {
+  assigned_to_name: string | null;
+  assigned_group_name: string | null;
 };
+
+/** A row of the duplicates table: the key fields plus what the columns show. */
+export type DuplicateListMember = CustomerKeyRow &
+  CustomerOwnerRow & {
+    account_no: string;
+    contacts: number;
+    communications: number;
+  };
 
 export type DuplicateListGroup = {
   id: string;
@@ -70,9 +77,18 @@ const POSTCODE_SQL = `(SELECT a.postcode FROM customer_addresses a
                        WHERE a.customer_id = cu.id
                        ORDER BY a.is_default DESC, a.id ASC LIMIT 1)`;
 
+/**
+ * Every live customer, with its owner joined exactly as the customers table joins it: the
+ * duplicates screen names the person — or the group — the account is assigned to, so the
+ * reader can tell at a glance whose copy they are about to delete.
+ */
 const KEY_ROWS_SQL = `
-  SELECT cu.id, cu.name, cu.email, cu.phone, ${POSTCODE_SQL} AS postcode
+  SELECT cu.id, cu.name, cu.email, cu.phone, ${POSTCODE_SQL} AS postcode,
+         assignee.name AS assigned_to_name,
+         ag.name AS assigned_group_name
     FROM customers cu
+    LEFT JOIN users assignee ON assignee.id = cu.assigned_to
+    LEFT JOIN assignment_groups ag ON ag.id = cu.assigned_group_id
    WHERE cu.deleted_at IS NULL`;
 
 /** `COUNT(*)` per customer only for the rows that turned out to be in a group. */
@@ -117,7 +133,13 @@ async function loadMemberDetails(
   return details;
 }
 
-/** The search box matches what the table shows, not just the name. */
+/**
+ * The search box matches the identity fields the table shows, not just the name.
+ *
+ * The owner column is deliberately left out: a name like `Debbie` would pull in every group
+ * that happens to contain one of her accounts, which is a question about a person rather than
+ * about a customer.
+ */
 function matchesQuery(member: DuplicateListMember, needle: string): boolean {
   return [
     member.name,
@@ -142,7 +164,7 @@ export async function listDuplicateCustomers(
   const user = await verifySession();
   const scope = customerScopeOf(user);
 
-  const rows = await queryRows<CustomerKeyRow>(
+  const rows = await queryRows<CustomerKeyRow & CustomerOwnerRow>(
     `${KEY_ROWS_SQL}${scope ? ` AND ${scope.sql}` : ''}`,
     scope?.params ?? []
   );

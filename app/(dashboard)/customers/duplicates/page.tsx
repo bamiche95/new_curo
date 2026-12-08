@@ -51,13 +51,16 @@ const tabClasses = (active: boolean): string =>
 /**
  * The duplicates screen.
  *
- * Read-only on purpose: it exists so a person can see what the create form is warning
- * about and decide which account is the real one. Nothing here merges, deletes, archives
- * or bulk-selects, and every account opens in a new tab with `from=` set, so the group
- * the reader was reading is still there when they come back.
+ * It exists so a person can see what the create form is warning about and decide which
+ * account is the real one. Nothing here merges two accounts — that stays a manual job — but
+ * a copy can be deleted: the table ticks accounts, not groups, and the delete is the same
+ * soft one `/customers` offers (logged, and restorable from `/customers/archived`). Every
+ * account still opens in a new tab with `from=` set, so the group the reader was reading is
+ * there when they come back.
  *
- * The whole state is in the URL (`?tier=A&q=steel`), so a view can be bookmarked, shared
- * or refreshed — and the tier tabs are ordinary links.
+ * The view state lives in the URL (`?tier=A&q=steel`), so a view can be bookmarked, shared
+ * or refreshed — and the tier tabs are ordinary links. The selection does not: it belongs to
+ * the table, so a tick can only ever describe the rows currently on screen.
  */
 export default async function DuplicateCustomersPage({
   searchParams,
@@ -89,8 +92,14 @@ export default async function DuplicateCustomersPage({
           Duplicate customers
         </h1>
         <p className="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">
-          Accounts that share a name, postcode, email or phone. This screen never merges or deletes
-          anything: open the accounts, decide which is the real one, and fix them by hand.
+          Accounts that share a name, postcode, email or phone. Nothing here merges two of them:
+          open the accounts, decide which is the real one, and fix them by hand. Tick the copies and
+          delete them — they leave every list but are kept, and an administrator can restore them
+          from{' '}
+          <Link href="/customers/archived" className="underline">
+            Archived customers
+          </Link>
+          .
         </p>
       </div>
 

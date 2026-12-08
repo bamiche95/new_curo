@@ -68,6 +68,9 @@ function revalidateCustomerViews(): void {
   revalidatePath('/customers');
   revalidatePath('/dashboard');
   revalidatePath('/customers/archived');
+  // The duplicates screen lists the same rows, and an archived account can drop its whole
+  // group off it, so a delete made from either screen has to refresh both.
+  revalidatePath('/customers/duplicates');
 }
 
 /**

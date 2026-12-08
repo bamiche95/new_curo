@@ -192,9 +192,18 @@ enforces cannot drift:
 Names are compared with legal suffixes (`Ltd`, `Limited`, `plc`, `LLP`, `Co`, `Company`), accents, case,
 punctuation and `&` → `and` ignored; postcodes with punctuation dropped and `O` read as `0`; phones by
 their digits, and only once nine of them survive. Groups are built with union-find, so a chain of
-accounts is one group and no customer is listed twice. The screen is read-only: nothing merges, deletes
-or bulk-selects, and every account opens in a new tab with `from=` so the group is still there on the
-way back.
+accounts is one group and no customer is listed twice. Nothing merges two accounts, but a copy can be
+deleted: the table ticks **accounts, not groups**, and the delete is the same soft one `/customers`
+offers — the copy leaves every list, lookup and picklist, `customer_deletion_log` records it, and an
+administrator can restore it from `/customers/archived`. A group only exists while two of its accounts
+do, so archiving the copy is what clears the row, and the confirm says so when the tick covers a whole
+group. Every account opens in a new tab with `from=`, so the group is still there on the way back.
+
+An account's row also names the **person — or the group, tagged `group` — it is assigned to**, joined
+exactly as `/customers` joins it (`assignee.name` / `ag.name`), with `—` for an unassigned account: the
+copy about to be deleted is usually not the one the reader owns, and whose it is decides who should be
+asked. The cell is `components/assignee-cell.tsx`, the same one the customers table renders, so the two
+screens can never describe one owner two ways.
 
 `npm run db:check-duplicates` prints the same counts from the command line (`--all` for every tier,
 `--tier=B`, `--json` for machines) and exits 1 while any Tier A group exists. The screen is scoped like
@@ -1352,7 +1361,7 @@ in the bell's panel on each browser that wants them.
 | `/customers/new` | Create a customer (shared form; the account number is allocated automatically). The account name checks for duplicates as you type, and a same-name, same-postcode account cannot be created without ticking "I've checked — this is a separate account" — see [Duplicate customers](#duplicate-customers) |
 | `/customers/[id]` | Customer record with tabs — Details (inline-editable), Contacts (linking to each contact), Quotes, Jobs, Updates, Comments, Documents (upload, preview, download, mark for deletion) |
 | `/customers/[id]/edit` | Edit the customer and its primary address with the same form |
-| `/customers/duplicates` | Read-only review of suspected duplicate customers, tiered A–E and filterable by tier and free text — see [Duplicate customers](#duplicate-customers) |
+| `/customers/duplicates` | Review of suspected duplicate customers, tiered A–E and filterable by tier and free text, where a copy can be soft-deleted — see [Duplicate customers](#duplicate-customers) |
 | `/customers/archived` | **Administrators only**: review archived customers, restore them or delete them permanently |
 | `/contacts` | Contacts table (same registry as `/customers`): per-column filters, sortable headers, whole-row click-through, column picker and a checkbox column with bulk delete — every row shows the customer it is attached to |
 | `/contacts/new` | Create a contact and attach it to a customer (`?customer=<id>` pre-attaches one) |
